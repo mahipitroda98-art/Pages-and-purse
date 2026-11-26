@@ -183,7 +183,7 @@ function startListeners() {
     render();
   }, () => {}));
 }
-async function onReady() { S.ready = true; await closeMonths(); refreshGoalSpent(); render(); }
+async function onReady() { S.ready = true; await closeMonths(); refreshGoalSpent(); refreshCarry(); render(); }
 
 async function rangeData(from, to) {           // inclusive date strings
   if (from >= S.liveStart) return Object.fromEntries(RANGED.map((c) => [c, S[c].filter((x) => x.date >= from && x.date <= to)]));
@@ -222,6 +222,28 @@ function monthDays(mk) {             // tracked days of this month up to today
   const out = [], t = today();
   for (let i = 1; i <= daysInMonth(mk); i++) { const ds = `${mk}-${pad(i)}`; if (ds <= t && tracked(ds)) out.push(ds); }
   return out;
+}
+// ---- daily budget carry-over: unspent (or overspent) budget rolls into the next day and the next month ----
+function monthCarry(mk, ex = S.expenses) {   // budget for the days so far in mk, minus what was spent in them
+  const b = Number((S.settings.budgetMonths || {})[mk] ?? S.settings.dailyBudget) || 0, days = monthDays(mk);
+  return b * days.length - sum(days, (ds) => spentOn(ds, ex));
+}
+function carryIn() {   // what earlier months hand over to this one
+  const from = S.settings.budgetCarryFrom, cur = mkey(new Date()); if (!from) return 0;
+  let total = S.carryOld || 0;
+  for (let mk = from; mk < cur; mk = shiftMonth(mk, 1)) if (mk + "-01" >= S.liveStart) total += monthCarry(mk);
+  return total;
+}
+async function refreshCarry() {
+  const cur = mkey(new Date());
+  if (!S.settings.budgetCarryFrom) saveSettings({ budgetCarryFrom: cur });
+  const frozen = { ...(S.settings.budgetMonths || {}) }; let changed = false, old = 0;
+  for (let mk = S.settings.budgetCarryFrom; mk < cur; mk = shiftMonth(mk, 1)) {
+    if (!(mk in frozen)) { frozen[mk] = Number(S.settings.dailyBudget) || 0; changed = true; }   // a finished month keeps its budget
+    if (mk + "-01" < S.liveStart) old += monthCarry(mk, (await monthData(mk)).expenses);
+  }
+  if (changed) saveSettings({ budgetMonths: frozen });
+  S.carryOld = old; render();
 }
 function bookFund(mk, expenses) {
   const budget = Number(S.settings.dailyBudget) || 0; if (!budget) return 0;
@@ -360,12 +382,12 @@ function renderToday() {
   // daily budget carries over: each day of this month adds the budget, all spending this month is taken off
   const budget = Number(S.settings.dailyBudget) || 0, spent = spentOn(t);
   const mDays = monthDays(mkey(now)); if (!mDays.includes(t)) mDays.push(t);
-  const left = budget * mDays.length - sum(mDays, (ds) => spentOn(ds));
+  const carry = carryIn(), left = carry + budget * mDays.length - sum(mDays, (ds) => spentOn(ds));
   $("ringRead").innerHTML = ringSVG(pages / goal, GOLD, pages >= goal ? "🏆" : "📖");
   $("readBig").textContent = `${pages}/${goal}`;
   $("ringMoney").innerHTML = ringSVG(budget ? Math.max(0, Math.min(1, left / budget)) : 0, left >= 0 ? GOLD2 : RED, left >= 0 ? "💰" : "⚠️");
   $("moneyBig").textContent = money(left);
-  $("moneySub").textContent = `${left >= 0 ? "left to spend" : "over budget"} · ${money(spent)} spent today`;
+  $("moneySub").textContent = `${left >= 0 ? "left to spend" : "over budget"} · ${money(spent)} spent today${carry ? ` · ${carry > 0 ? "+" : ""}${money(carry)} from last month` : ""}`;
   $("stRead").textContent = readStreak();
   $("stSpend").textContent = noSpendStreak();
 
@@ -1610,7 +1632,7 @@ async function startDemo() {
   $("loading").style.display = "none"; $("login").style.display = "none"; $("app").style.display = "block";
   document.body.insertAdjacentHTML("afterbegin", `<div class="demobar">👀 Sample mode · nothing you do is saved <button class="ghost sm" id="demoExit">Exit</button></div>`);
   $("demoExit").onclick = () => (location.href = location.pathname);
-  await closeMonths();
+  await closeMonths(); await refreshCarry();
   // past months: split savings into goals like you would (the latest month is left for you to try)
   const goals = activeGoals(), months = [...S.months].sort((a, b) => a.id.localeCompare(b.id));
   months.slice(0, -1).forEach((m) => {

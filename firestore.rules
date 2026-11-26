@@ -1,0 +1,26 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Replace YOUR_EMAIL@gmail.com with your Gmail (same as in config.js) in both places.
+
+    // Your data: only YOUR Google account can read or write it.
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email == "YOUR_EMAIL@gmail.com"
+        && request.auth.token.email_verified == true;
+    }
+
+    // SMS inbox: your iPhone Shortcut can only DROP a bank SMS in here (it needs the secret).
+    // Nobody but you can read it, and the app deletes each SMS once you've noted it.
+    match /inbox/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['secret', 'text', 'at'])
+        && request.resource.data.secret == "VM0HaEVzuOE02dMEJTKl824Lcjp4"
+        && request.resource.data.text is string
+        && request.resource.data.text.size() < 1500;
+      allow read, delete: if request.auth != null
+        && request.auth.token.email == "YOUR_EMAIL@gmail.com"
+        && request.auth.token.email_verified == true;
+    }
+  }
+}

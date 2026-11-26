@@ -224,21 +224,27 @@ function monthDays(mk) {             // tracked days of this month up to today
   return out;
 }
 // ---- daily budget carry-over: unspent (or overspent) budget rolls into the next day and the next month ----
-function monthCarry(mk, ex = S.expenses) {   // budget for the days so far in mk, minus what was spent in them
-  const b = Number((S.settings.budgetMonths || {})[mk] ?? S.settings.dailyBudget) || 0, days = monthDays(mk);
+const budgetStart = () => S.settings.budgetStart || today();   // the day the budget started counting
+function budgetDays(mk) {   // days of mk, up to today, that the budget counts
+  const days = monthDays(mk).filter((ds) => ds >= budgetStart()), t = today();
+  if (mk === mkey(new Date()) && t >= budgetStart() && !days.includes(t)) days.push(t);
+  return days;
+}
+function monthCarry(mk, ex = S.expenses) {   // budget for the counted days of mk, minus what was spent on them
+  const b = Number((S.settings.budgetMonths || {})[mk] ?? S.settings.dailyBudget) || 0, days = budgetDays(mk);
   return b * days.length - sum(days, (ds) => spentOn(ds, ex));
 }
 function carryIn() {   // what earlier months hand over to this one
-  const from = S.settings.budgetCarryFrom, cur = mkey(new Date()); if (!from) return 0;
+  const from = budgetStart().slice(0, 7), cur = mkey(new Date());
   let total = S.carryOld || 0;
   for (let mk = from; mk < cur; mk = shiftMonth(mk, 1)) if (mk + "-01" >= S.liveStart) total += monthCarry(mk);
   return total;
 }
 async function refreshCarry() {
   const cur = mkey(new Date());
-  if (!S.settings.budgetCarryFrom) saveSettings({ budgetCarryFrom: cur });
+  if (!S.settings.budgetStart) saveSettings({ budgetStart: today() });
   const frozen = { ...(S.settings.budgetMonths || {}) }; let changed = false, old = 0;
-  for (let mk = S.settings.budgetCarryFrom; mk < cur; mk = shiftMonth(mk, 1)) {
+  for (let mk = budgetStart().slice(0, 7); mk < cur; mk = shiftMonth(mk, 1)) {
     if (!(mk in frozen)) { frozen[mk] = Number(S.settings.dailyBudget) || 0; changed = true; }   // a finished month keeps its budget
     if (mk + "-01" < S.liveStart) old += monthCarry(mk, (await monthData(mk)).expenses);
   }
@@ -379,10 +385,10 @@ function renderToday() {
   if (nSms && !S.smsPrompted && !$("overlay").classList.contains("show")) { S.smsPrompted = true; setTimeout(() => smsSheet(), 400); }
 
   const goal = Number(S.settings.pageGoal) || 1, pages = pagesOn(t);
-  // daily budget carries over: each day of this month adds the budget, all spending this month is taken off
+  // daily budget carries over: each counted day adds the budget, spending on those days is taken off, and the
+  // balance rolls into the next month
   const budget = Number(S.settings.dailyBudget) || 0, spent = spentOn(t);
-  const mDays = monthDays(mkey(now)); if (!mDays.includes(t)) mDays.push(t);
-  const carry = carryIn(), left = carry + budget * mDays.length - sum(mDays, (ds) => spentOn(ds));
+  const carry = carryIn(), left = carry + monthCarry(mkey(now));
   $("ringRead").innerHTML = ringSVG(pages / goal, GOLD, pages >= goal ? "🏆" : "📖");
   $("readBig").textContent = `${pages}/${goal}`;
   $("ringMoney").innerHTML = ringSVG(budget ? Math.max(0, Math.min(1, left / budget)) : 0, left >= 0 ? GOLD2 : RED, left >= 0 ? "💰" : "⚠️");
@@ -722,7 +728,7 @@ function renderMe() {
   $("meEmail").textContent = "Signed in as " + S.email;
   if (!$("setMethod").options.length) $("setMethod").innerHTML = METHODS.map(([m, e]) => `<option value="${m}">${e} ${m}</option>`).join("");
   if (!["INPUT", "SELECT"].includes(document.activeElement?.tagName) || activeTab() !== "me") {
-    $("setPages").value = S.settings.pageGoal; $("setYearGoal").value = S.settings.yearGoal; $("setBudget").value = S.settings.dailyBudget;
+    $("setPages").value = S.settings.pageGoal; $("setYearGoal").value = S.settings.yearGoal; $("setBudget").value = S.settings.dailyBudget; $("setBudgetStart").value = budgetStart();
     $("setBookPrice").value = S.settings.bookPrice; $("setMethod").value = S.settings.method || "UPI";
   }
   const age = backupAgeDays();
@@ -732,7 +738,7 @@ function renderMe() {
   renderSmsSetup();
 }
 $("btnSaveSettings").onclick = () => {
-  saveSettings({ pageGoal: Number($("setPages").value) || 20, yearGoal: Number($("setYearGoal").value) || 12, dailyBudget: Number($("setBudget").value) || 0, bookPrice: Number($("setBookPrice").value) || 400, method: $("setMethod").value });
+  saveSettings({ pageGoal: Number($("setPages").value) || 20, yearGoal: Number($("setYearGoal").value) || 12, dailyBudget: Number($("setBudget").value) || 0, budgetStart: $("setBudgetStart").value || budgetStart(), bookPrice: Number($("setBookPrice").value) || 400, method: $("setMethod").value }); refreshCarry();
   toast("Saved ✓");
 };
 

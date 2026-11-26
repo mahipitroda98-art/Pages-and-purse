@@ -54,7 +54,7 @@ const S = {
   books: [], quotes: [], notes: [], reads: [], expenses: [], income: [], journal: [], inbox: [], goals: [], adjust: [], months: [],
   goalSpent: {}, ready: false,
   moneyFilter: "all", smsPrompted: false,
-  liveStart: null, viewMonth: mkey(new Date()), monthCache: {}, unsub: [],
+  liveStart: null, viewMonth: mkey(new Date()), insMode: "month", insYear: new Date().getFullYear(), monthCache: {}, unsub: [],
 };
 const col = (name) => collection(db, "users", S.uid, name);
 const userDoc = () => doc(db, "users", S.uid);
@@ -553,69 +553,93 @@ async function renderMoney() {
   $("mList").innerHTML = all.length ? all.map(itemHTML).join("") : `<div class="empty">Nothing logged here this month.</div>`;
   bindItems($("mList"));
 }
-for (const [id, n] of [["mPrev", -1], ["mNext", 1], ["rPrev", -1], ["rNext", 1]]) $(id).onclick = () => { S.viewMonth = shiftMonth(S.viewMonth, n); render(); };
+for (const [id, n] of [["mPrev", -1], ["mNext", 1]]) $(id).onclick = () => { S.viewMonth = shiftMonth(S.viewMonth, n); render(); };
+for (const [id, n] of [["rPrev", -1], ["rNext", 1]]) $(id).onclick = () => { if (S.insMode === "year") S.insYear += n; else S.viewMonth = shiftMonth(S.viewMonth, n); render(); };
 
 // ---------- insights ----------
+function daysIn(from, to) {   // tracked days from..to, up to today
+  const out = [], t = today(); for (let d = from; d <= to && d <= t; d = addDays(d, 1)) if (tracked(d)) out.push(d);
+  return out;
+}
+function insPeriod() {   // the month or year Insights is showing, and the same stretch of the period before it
+  const t = today();
+  if (S.insMode === "year") {
+    const y = S.insYear, cur = y === new Date().getFullYear(), py = y - 1;
+    const pTo = cur ? `${py}-${t.slice(5) === "02-29" ? "02-28" : t.slice(5)}` : `${py}-12-31`;
+    return { key: String(y), noun: "year", label: String(y), from: `${y}-01-01`, to: `${y}-12-31`, cur, total: daysIn(`${y}-01-01`, `${y}-12-31`).length || 365,
+      pFrom: `${py}-01-01`, pTo, vs: cur ? `vs same time ${py}` : `vs ${py}`, title: cur ? `${y} so far` : `${y} in short`, firstMonth: `${y}-01`, lastMonth: `${y}-12` };
+  }
+  const mk = S.viewMonth, cur = mk === mkey(new Date()), pm = shiftMonth(mk, -1), cutDay = cur ? Number(t.slice(8)) : 31;
+  const pTo = `${pm}-${pad(Math.min(cutDay, daysInMonth(pm)))}`, pName = monthLabel(pm, { month: "short" });
+  return { key: mk, noun: "month", label: monthLabel(mk), from: `${mk}-01`, to: `${mk}-${pad(daysInMonth(mk))}`, cur, total: daysInMonth(mk),
+    pFrom: `${pm}-01`, pTo, vs: cur ? `vs 1–${cutDay} ${pName}` : `vs ${pName}`, title: `${monthLabel(mk, { month: "long" })} ${cur ? "so far" : "in short"}`, firstMonth: mk, lastMonth: mk };
+}
 async function renderInsights() {
-  const mk = S.viewMonth; $("rLabel").textContent = monthLabel(mk);
+  const P = insPeriod(), stale = () => insPeriod().key !== P.key || insPeriod().noun !== P.noun;
+  $("rLabel").textContent = P.label;
+  chips($("rMode"), [["month", "Month"], ["year", "Year"]], S.insMode, (v) => { S.insMode = v; renderInsights(); });
+  $("journalTitle").textContent = `✍️ Your lines this ${P.noun}`;
   const year = new Date().getFullYear();
   $("btnYear").textContent = `✨ Play your ${year} in review`;
-  const { reads, expenses, income, journal } = await monthData(mk); if (mk !== S.viewMonth) return;
+  const { reads, expenses, income, journal } = await rangeData(P.from, P.to); if (stale()) return;
   const pages = sum(reads, (r) => r.pages), mins = sum(reads, (r) => r.minutes);
-  const finished = S.books.filter((b) => (b.finishedAt || "").startsWith(mk));
+  const inRange = (d, a, b) => d && d >= a && d <= b;
+  const finished = S.books.filter((b) => inRange(b.finishedAt, P.from, P.to));
   const spent = sum(expenses, (e) => e.amount), inc = sum(income, (e) => e.amount);
   const regret = sum(expenses.filter((e) => e.mood === "regret"), (e) => e.amount);
   const top = Object.entries(groupSum(expenses, "category", (e) => e.amount)).sort((a, b) => b[1] - a[1])[0];
   const topBook = Object.entries(groupSum(reads, "bookTitle", (r) => r.pages)).sort((a, b) => b[1] - a[1])[0];
-  const days = monthDays(mk), isCur = mk === mkey(new Date());
-  // last month, cut to the same day when this month is still running, so the comparison is fair
-  const prevMk = shiftMonth(mk, -1), cutDay = isCur ? Number(today().slice(8)) : 31;
-  const cutPrev = `${prevMk}-${pad(Math.min(cutDay, daysInMonth(prevMk)))}`;
-  const pdAll = await monthData(prevMk); if (mk !== S.viewMonth) return;
-  const upTo = (arr) => arr.filter((x) => x.date <= cutPrev);
-  const pd = { reads: upTo(pdAll.reads), expenses: upTo(pdAll.expenses), income: upTo(pdAll.income) };
-  const pDays = monthDays(prevMk).filter((ds) => ds <= cutPrev);
+  const days = daysIn(P.from, P.to);
+  // the period before, cut to the same point while this one is still running, so the comparison is fair
+  const pd = await rangeData(P.pFrom, P.pTo); if (stale()) return;
+  const pDays = daysIn(P.pFrom, P.pTo);
   const hasPrev = pd.reads.length + pd.expenses.length + pd.income.length > 0;
   const pSpent = sum(pd.expenses, (e) => e.amount), pInc = sum(pd.income, (e) => e.amount);
   const rate = (i, sp) => (i ? Math.round(((i - sp) / i) * 100) : null);
-  const prevName = monthLabel(prevMk, { month: "short" }), vsTxt = isCur ? `vs 1–${cutDay} ${prevName}` : `vs ${prevName}`;
   const delta = (cur, prev, goodUp, points) => {
     if (!hasPrev || prev == null || cur == null) return "";
-    const d = cur - prev; if (!d) return `<div class="delta">same ${vsTxt}</div>`;
+    const d = cur - prev; if (!d) return `<div class="delta">same ${P.vs}</div>`;
     const txt = points ? `${Math.abs(d)} pts` : prev ? `${Math.abs(Math.round((d / prev) * 100))}%` : `+${Math.round(Math.abs(d)).toLocaleString("en-IN")}`;
-    return `<div class="delta" style="color:${(d > 0) === goodUp ? GREEN : RED}">${d > 0 ? "▲" : "▼"} ${txt} ${vsTxt}</div>`;
+    return `<div class="delta" style="color:${(d > 0) === goodUp ? GREEN : RED}">${d > 0 ? "▲" : "▼"} ${txt} ${P.vs}</div>`;
   };
   const daysRead = new Set(reads.map((r) => r.date)).size, pDaysRead = new Set(pd.reads.map((r) => r.date)).size;
-  const pFinished = S.books.filter((b) => (b.finishedAt || "").startsWith(prevMk) && b.finishedAt <= cutPrev).length;
+  const pFinished = S.books.filter((b) => inRange(b.finishedAt, P.pFrom, P.pTo)).length;
   const noSpend = days.filter((ds) => spentOn(ds, expenses) === 0).length, pNoSpend = pDays.filter((ds) => spentOn(ds, pd.expenses) === 0).length;
   const tile = (e, big, small, d = "") => `<div class="card" style="text-align:center"><div style="font-size:24px">${e}</div><div class="stat">${big}</div><div class="muted small">${small}</div>${d}</div>`;
 
-  // summary: budget balance, pages against goal, one-line verdict
-  const tracked = budgetStart().slice(0, 7) <= mk && mk <= mkey(new Date()) && budgetDays(mk).length > 0;
-  const before = tracked ? await carryBefore(mk) : 0; if (mk !== S.viewMonth) return;
-  const bal = tracked ? before + monthCarry(mk, expenses) : null;
-  const goalPages = (Number(S.settings.pageGoal) || 20) * (days.length || daysInMonth(mk)), rp = pages / goalPages;
-  const readPart = !pages ? "No reading logged" : rp >= 1 ? "Great reading month" : rp >= 0.7 ? "Good reading month" : "Light reading month";
+  // summary: budget balance at the end of the period, pages against goal, one-line verdict
+  const nowMk = mkey(new Date()), lastMk = P.lastMonth < nowMk ? P.lastMonth : nowMk;
+  const firstMk = [P.firstMonth, budgetStart().slice(0, 7)].sort().pop();
+  const tracked = firstMk <= lastMk && daysIn(P.from, P.to).some((d) => d >= budgetStart());
+  let bal = null, chart = "";
+  if (tracked) {
+    const start = await carryBefore(firstMk); if (stale()) return;
+    let run = start; const pts = [];
+    for (let m = firstMk; m <= lastMk; m = shiftMonth(m, 1)) for (const ds of budgetDays(m)) { const sp = spentOn(ds, expenses); run += monthBudget(m) - sp; pts.push({ ds, v: run, sp }); }
+    bal = run; chart = budgetChart(pts, P);
+  }
+  const goalPages = (Number(S.settings.pageGoal) || 20) * (days.length || P.total), rp = pages / goalPages;
+  const empty = !reads.length && !expenses.length && !income.length;
+  const readPart = empty ? `Nothing logged in ${P.noun === "year" ? P.label : monthLabel(P.key, { month: "long" })}${P.cur ? " yet" : ""}` : !pages ? "No reading logged" : rp >= 1 ? `Great reading ${P.noun}` : rp >= 0.7 ? `Good reading ${P.noun}` : `Light reading ${P.noun}`;
   const r = rate(inc, spent);
   const moneyPart = bal != null ? (bal >= 0 ? `${money(bal)} under budget` : `${money(-bal)} over budget`) : r != null ? `saving ${r}% of income` : "";
-  const sumCard = `<div class="card summary"><div class="muted small">${monthLabel(mk, { month: "long" })} ${isCur ? "so far" : "in short"}</div>
+  const sumCard = `<div class="card summary"><div class="muted small">${P.title}</div>
     <div class="verdict">${readPart}${moneyPart ? `, ${moneyPart}` : ""}.</div>
     <div class="grid2" style="gap:12px">
-      <div><div class="muted small">Budget balance</div>${bal != null ? `<div class="stat" style="color:${bal >= 0 ? GOLD : RED}">${money(bal)}</div><div class="muted small">${money(monthBudget(mk))}/day · carries over</div>` : `<div class="stat muted">—</div><div class="muted small">budget not tracked</div>`}</div>
-      <div><div class="muted small">Pages vs goal</div><div class="stat">${pages}<span class="muted" style="font-size:15px"> / ${goalPages}</span></div><div class="bar" style="margin-top:8px"><div style="width:${Math.min(100, Math.round(rp * 100))}%"></div></div></div>
+      <div><div class="muted small">Budget balance</div>${bal != null ? `<div class="stat" style="color:${bal >= 0 ? GOLD : RED}">${money(bal)}</div><div class="muted small">${money(monthBudget(lastMk))}/day · carries over</div>` : `<div class="stat muted">—</div><div class="muted small">budget not tracked</div>`}</div>
+      <div><div class="muted small">Pages vs goal</div><div class="stat">${pages.toLocaleString("en-IN")}<span class="muted" style="font-size:15px"> / ${goalPages.toLocaleString("en-IN")}</span></div><div class="bar" style="margin-top:8px"><div style="width:${Math.min(100, Math.round(rp * 100))}%"></div></div></div>
     </div></div>`;
-  const chart = tracked ? budgetChart(mk, expenses, before) : "";
 
   $("recap").innerHTML = `${sumCard}${chart}<div class="grid2">
-      ${tile("📖", pages, "pages read", delta(pages, sum(pd.reads, (x) => x.pages), true))}${tile("📅", `${daysRead}/${days.length || daysInMonth(mk)}`, "days you read", delta(daysRead, pDaysRead, true))}
+      ${tile("📖", pages.toLocaleString("en-IN"), "pages read", delta(pages, sum(pd.reads, (x) => x.pages), true))}${tile("📅", `${daysRead}/${days.length || P.total}`, "days you read", delta(daysRead, pDaysRead, true))}
       ${tile("📚", finished.length, finished.length === 1 ? "book finished" : "books finished", delta(finished.length, pFinished, true))}${tile("⏱️", mins >= 60 ? Math.round(mins / 6) / 10 + "h" : mins + "m", "time reading", delta(mins, sum(pd.reads, (x) => x.minutes), true))}
       ${tile("💸", money(spent), "spent", delta(spent, pSpent, false))}${tile("💰", r != null ? r + "%" : "—", "savings rate", delta(r, rate(pInc, pSpent), true, true))}
       ${tile("😩", money(regret), "regret spending", delta(regret, sum(pd.expenses.filter((e) => e.mood === "regret"), (e) => e.amount), false))}${tile("🧊", noSpend, "no-spend days", delta(noSpend, pNoSpend, true))}
     </div><div style="height:12px"></div>
-    ${topBook ? `<div class="card"><div class="muted small">Book of the month</div><h3>${esc(topBook[0])}</h3><div class="muted small">${topBook[1]} pages</div></div>` : ""}
-    ${top ? `<div class="card"><div class="muted small">Biggest spending category</div><h3>${catEmoji(top[0])} ${esc(top[0])}</h3><div class="muted small">${money(top[1])} · ${Math.round((top[1] / spent) * 100)}% of the month</div></div>` : ""}`;
+    ${topBook ? `<div class="card"><div class="muted small">Book of the ${P.noun}</div><h3>${esc(topBook[0])}</h3><div class="muted small">${topBook[1].toLocaleString("en-IN")} pages</div></div>` : ""}
+    ${top ? `<div class="card"><div class="muted small">Biggest spending category</div><h3>${catEmoji(top[0])} ${esc(top[0])}</h3><div class="muted small">${money(top[1])} · ${Math.round((top[1] / spent) * 100)}% of the ${P.noun}</div></div>` : ""}`;
   wireBudgetChart();
-  $("journalList").innerHTML = journal.length ? [...journal].sort((a, b) => b.date.localeCompare(a.date)).map((j) => `<div class="insight"><div class="muted small">${fmtDate(j.date)}</div><div class="quote" style="font-size:16px">${esc(j.text)}</div></div>`).join("") : `<div class="empty">No lines yet this month.</div>`;
+  $("journalList").innerHTML = journal.length ? [...journal].sort((a, b) => b.date.localeCompare(a.date)).map((j) => `<div class="insight"><div class="muted small">${fmtDate(j.date)}</div><div class="quote" style="font-size:16px">${esc(j.text)}</div></div>`).join("") : `<div class="empty">No lines yet this ${P.noun}.</div>`;
   $("moodCard").innerHTML = moodInsights();
   const priced = S.books.filter((b) => b.price && b.totalPages && b.status === "finished").map((b) => ({ b, cpp: b.price / b.totalPages })).sort((a, c) => a.cpp - c.cpp);
   $("valueCard").innerHTML = priced.length ? priced.slice(0, 6).map(({ b, cpp }, i) => `<div class="insight row" data-vb="${b.id}" style="gap:12px;cursor:pointer">${coverImg(b, 34, 51)}<div class="grow"><div>${i === 0 ? "🏅 " : ""}${esc(b.title)}</div><div class="muted small">${money(b.price)} · ${b.totalPages} pages${b.rating ? " · " + "★".repeat(b.rating) : ""}</div></div><div class="amt gold">${CURRENCY}${cpp.toFixed(2)}<span class="muted small">/page</span></div></div>`).join("")
@@ -683,18 +707,20 @@ function heatmap(kind) {
   return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:300px">${labels}${cells}</svg></div><div class="muted small" style="margin-top:8px">${legend}</div>${kind === "read" ? `<div class="muted small" style="margin-top:6px">${cnt} reading days in the last 6 months · longest streak ${longestStreak(S.reads.map((r) => r.date))} days</div>` : ""}`;
 }
 
-function budgetChart(mk, expenses, start) {   // running budget balance, one point per counted day
-  const b = monthBudget(mk), dd = budgetDays(mk); let run = start;
-  const pts = dd.map((ds) => { run += b - spentOn(ds, expenses); return { ds, v: run, sp: spentOn(ds, expenses) }; });
+function budgetChart(pts, P) {   // running budget balance, one point per counted day
+  const b = monthBudget(pts.length ? pts[pts.length - 1].ds.slice(0, 7) : P.lastMonth);
   const head = `<h3>Budget balance, day by day</h3><div class="muted small">Each day adds ${money(b)}; spending takes it away. Aim for the line to finish at 0 or above.</div>`;
   if (pts.length < 2) return `<div class="card">${head}<div class="empty" style="padding:14px 0 4px">The line appears once you have two days of budget.</div></div>`;
-  const W = 340, H = 170, L = 8, Rr = 52, T = 14, B = 22, n = daysInMonth(mk);
+  const W = 340, H = 170, L = 8, Rr = 52, T = 14, B = 22, d0 = P.noun === "year" ? pts[0].ds : P.from, dn = (ds) => Math.round((new Date(ds + "T00:00:00") - new Date(d0 + "T00:00:00")) / 864e5), n = dn(P.to);
   const lo = Math.min(0, ...pts.map((p) => p.v)), hi = Math.max(0, ...pts.map((p) => p.v)), span = hi - lo || 1;
-  const x = (ds) => L + ((Number(ds.slice(8)) - 1) / Math.max(1, n - 1)) * (W - L - Rr), y = (v) => T + ((hi - v) / span) * (H - T - B);
+  const x = (ds) => L + (dn(ds) / Math.max(1, n)) * (W - L - Rr), y = (v) => T + ((hi - v) / span) * (H - T - B);
   const line = pts.map((p, i) => `${i ? "L" : "M"}${x(p.ds).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
   const y0 = y(0), x1 = x(pts[0].ds), xn = x(pts[pts.length - 1].ds), last = pts[pts.length - 1];
   const area = `${line}L${xn.toFixed(1)},${y0.toFixed(1)}L${x1.toFixed(1)},${y0.toFixed(1)}Z`;
-  const ticks = [[1, "start"], [Math.ceil(n / 2), "middle"], [n, "end"]].map(([d, an]) => `<text x="${an === "end" ? W - Rr : x(`${mk}-${pad(d)}`)}" y="${H - 6}" font-size="10" fill="#8c877c" text-anchor="${an}">${d} ${monthLabel(mk, { month: "short" })}</text>`).join("");
+  const dm = (ds) => fmtDate(ds, { day: "numeric", month: "short" }), mid = addDays(d0, Math.round(n / 2));
+  const tk = P.noun === "year" ? [[d0, dm(d0)], [mid, dm(mid)], [P.to, dm(P.to)]]
+    : [[P.from, "1"], [`${P.key}-${pad(Math.ceil(P.total / 2))}`, String(Math.ceil(P.total / 2))], [P.to, String(P.total)]].map(([d, l]) => [d, `${l} ${monthLabel(P.key, { month: "short" })}`]);
+  const ticks = tk.map(([d, l], i) => `<text x="${i === 2 ? W - Rr : x(d)}" y="${H - 6}" font-size="10" fill="#8c877c" text-anchor="${["start", "middle", "end"][i]}">${l}</text>`).join("");
   const svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" class="bchart" style="margin-top:10px;touch-action:pan-y">
     <defs><clipPath id="bcUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="bcDn"><rect x="0" y="${y0}" width="${W}" height="${H}"/></clipPath></defs>
     <path d="${area}" fill="${GOLD}" opacity=".14" clip-path="url(#bcUp)"/><path d="${area}" fill="${RED}" opacity=".10" clip-path="url(#bcDn)"/>

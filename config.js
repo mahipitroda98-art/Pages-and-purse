@@ -1,24 +1,22 @@
 // ============================================================
-//  Chapters — your settings. This is the only file you edit.
+//  Pages & Purse — your settings.
 // ============================================================
 
 // 1) Your Gmail address. Only this account can use the app.
-export const ALLOWED_EMAIL = "YOUR_EMAIL@gmail.com";
+export const ALLOWED_EMAIL = "mahipitroda98@gmail.com";
 
-// 2) Paste your Firebase web config here (Firebase console →
-//    Project settings → Your apps → Web app → "SDK setup and configuration").
+// 2) Your Firebase web config.
 export const firebaseConfig = {
-  apiKey: "PASTE_HERE",
-  authDomain: "PASTE_HERE",
-  projectId: "PASTE_HERE",
-  storageBucket: "PASTE_HERE",
-  messagingSenderId: "PASTE_HERE",
-  appId: "PASTE_HERE",
+  apiKey: "AIzaSyDOqRlDpxfXV-nZFytC1RiVKXD22LIz_nA",
+  authDomain: "pages-and-purse.firebaseapp.com",
+  projectId: "pages-and-purse",
+  storageBucket: "pages-and-purse.firebasestorage.app",
+  messagingSenderId: "1004043419155",
+  appId: "1:1004043419155:web:a23e7b23d20c2c3a8bc9e6",
 };
 
 // 3) Currency symbol shown in the app.
 export const CURRENCY = "₹";
 
 // 4) Secret for SMS auto-capture (iPhone Shortcuts). Must match firestore.rules.
-//    Keep it private. You can change it, but change it in both files.
 export const SMS_SECRET = "VM0HaEVzuOE02dMEJTKl824Lcjp4";

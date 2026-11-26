@@ -45,7 +45,7 @@ const kindOf = (m) => (isCash(m) ? "Cash" : "Online");
 const SOURCES = [["Salary", "💼"], ["Freelance", "🧑‍💻"], ["Gift", "🎁"], ["Refund", "↩️"], ["Other", "💰"]];
 const MOODS = [["happy", "😊"], ["meh", "😐"], ["regret", "😩"]];
 const SPINES = ["#E8B23A", "#C9962B", "#F5D78E", "#A87A1E", "#FFE8A8", "#D4A537"];
-const GOLD = "#E8B23A", GOLD2 = "#F5D78E", RED = "#e5484d";
+const GOLD = "#E8B23A", GOLD2 = "#F5D78E", RED = "#e5484d", GREEN = "#46a758";
 
 // ---------- state ----------
 const S = {
@@ -230,8 +230,14 @@ function budgetDays(mk) {   // days of mk, up to today, that the budget counts
   if (mk === mkey(new Date()) && t >= budgetStart() && !days.includes(t)) days.push(t);
   return days;
 }
+const monthBudget = (mk) => Number((S.settings.budgetMonths || {})[mk] ?? S.settings.dailyBudget) || 0;
+async function carryBefore(mk) {   // budget balance handed into mk by the months before it
+  let total = 0;
+  for (let m = budgetStart().slice(0, 7); m < mk; m = shiftMonth(m, 1)) total += monthCarry(m, m + "-01" >= S.liveStart ? S.expenses : (await monthData(m)).expenses);
+  return total;
+}
 function monthCarry(mk, ex = S.expenses) {   // budget for the counted days of mk, minus what was spent on them
-  const b = Number((S.settings.budgetMonths || {})[mk] ?? S.settings.dailyBudget) || 0, days = budgetDays(mk);
+  const b = monthBudget(mk), days = budgetDays(mk);
   return b * days.length - sum(days, (ds) => spentOn(ds, ex));
 }
 function carryIn() {   // what earlier months hand over to this one
@@ -561,16 +567,54 @@ async function renderInsights() {
   const regret = sum(expenses.filter((e) => e.mood === "regret"), (e) => e.amount);
   const top = Object.entries(groupSum(expenses, "category", (e) => e.amount)).sort((a, b) => b[1] - a[1])[0];
   const topBook = Object.entries(groupSum(reads, "bookTitle", (r) => r.pages)).sort((a, b) => b[1] - a[1])[0];
-  const days = monthDays(mk);
-  const tile = (e, big, small) => `<div class="card" style="text-align:center"><div style="font-size:24px">${e}</div><div class="stat">${big}</div><div class="muted small">${small}</div></div>`;
-  $("recap").innerHTML = `<div class="grid2">
-      ${tile("📖", pages, "pages read")}${tile("📅", `${new Set(reads.map((r) => r.date)).size}/${days.length || daysInMonth(mk)}`, "days you read")}
-      ${tile("📚", finished.length, finished.length === 1 ? "book finished" : "books finished")}${tile("⏱️", mins >= 60 ? Math.round(mins / 6) / 10 + "h" : mins + "m", "time reading")}
-      ${tile("💸", money(spent), "spent")}${tile("💰", inc ? Math.round(((inc - spent) / inc) * 100) + "%" : "—", "savings rate")}
-      ${tile("😩", money(regret), "regret spending")}${tile("🧊", days.filter((ds) => spentOn(ds, expenses) === 0).length, "no-spend days")}
+  const days = monthDays(mk), isCur = mk === mkey(new Date());
+  // last month, cut to the same day when this month is still running, so the comparison is fair
+  const prevMk = shiftMonth(mk, -1), cutDay = isCur ? Number(today().slice(8)) : 31;
+  const cutPrev = `${prevMk}-${pad(Math.min(cutDay, daysInMonth(prevMk)))}`;
+  const pdAll = await monthData(prevMk); if (mk !== S.viewMonth) return;
+  const upTo = (arr) => arr.filter((x) => x.date <= cutPrev);
+  const pd = { reads: upTo(pdAll.reads), expenses: upTo(pdAll.expenses), income: upTo(pdAll.income) };
+  const pDays = monthDays(prevMk).filter((ds) => ds <= cutPrev);
+  const hasPrev = pd.reads.length + pd.expenses.length + pd.income.length > 0;
+  const pSpent = sum(pd.expenses, (e) => e.amount), pInc = sum(pd.income, (e) => e.amount);
+  const rate = (i, sp) => (i ? Math.round(((i - sp) / i) * 100) : null);
+  const prevName = monthLabel(prevMk, { month: "short" }), vsTxt = isCur ? `vs 1–${cutDay} ${prevName}` : `vs ${prevName}`;
+  const delta = (cur, prev, goodUp, points) => {
+    if (!hasPrev || prev == null || cur == null) return "";
+    const d = cur - prev; if (!d) return `<div class="delta">same ${vsTxt}</div>`;
+    const txt = points ? `${Math.abs(d)} pts` : prev ? `${Math.abs(Math.round((d / prev) * 100))}%` : `+${Math.round(Math.abs(d)).toLocaleString("en-IN")}`;
+    return `<div class="delta" style="color:${(d > 0) === goodUp ? GREEN : RED}">${d > 0 ? "▲" : "▼"} ${txt} ${vsTxt}</div>`;
+  };
+  const daysRead = new Set(reads.map((r) => r.date)).size, pDaysRead = new Set(pd.reads.map((r) => r.date)).size;
+  const pFinished = S.books.filter((b) => (b.finishedAt || "").startsWith(prevMk) && b.finishedAt <= cutPrev).length;
+  const noSpend = days.filter((ds) => spentOn(ds, expenses) === 0).length, pNoSpend = pDays.filter((ds) => spentOn(ds, pd.expenses) === 0).length;
+  const tile = (e, big, small, d = "") => `<div class="card" style="text-align:center"><div style="font-size:24px">${e}</div><div class="stat">${big}</div><div class="muted small">${small}</div>${d}</div>`;
+
+  // summary: budget balance, pages against goal, one-line verdict
+  const tracked = budgetStart().slice(0, 7) <= mk && mk <= mkey(new Date()) && budgetDays(mk).length > 0;
+  const before = tracked ? await carryBefore(mk) : 0; if (mk !== S.viewMonth) return;
+  const bal = tracked ? before + monthCarry(mk, expenses) : null;
+  const goalPages = (Number(S.settings.pageGoal) || 20) * (days.length || daysInMonth(mk)), rp = pages / goalPages;
+  const readPart = !pages ? "No reading logged" : rp >= 1 ? "Great reading month" : rp >= 0.7 ? "Good reading month" : "Light reading month";
+  const r = rate(inc, spent);
+  const moneyPart = bal != null ? (bal >= 0 ? `${money(bal)} under budget` : `${money(-bal)} over budget`) : r != null ? `saving ${r}% of income` : "";
+  const sumCard = `<div class="card summary"><div class="muted small">${monthLabel(mk, { month: "long" })} ${isCur ? "so far" : "in short"}</div>
+    <div class="verdict">${readPart}${moneyPart ? `, ${moneyPart}` : ""}.</div>
+    <div class="grid2" style="gap:12px">
+      <div><div class="muted small">Budget balance</div>${bal != null ? `<div class="stat" style="color:${bal >= 0 ? GOLD : RED}">${money(bal)}</div><div class="muted small">${money(monthBudget(mk))}/day · carries over</div>` : `<div class="stat muted">—</div><div class="muted small">budget not tracked</div>`}</div>
+      <div><div class="muted small">Pages vs goal</div><div class="stat">${pages}<span class="muted" style="font-size:15px"> / ${goalPages}</span></div><div class="bar" style="margin-top:8px"><div style="width:${Math.min(100, Math.round(rp * 100))}%"></div></div></div>
+    </div></div>`;
+  const chart = tracked ? budgetChart(mk, expenses, before) : "";
+
+  $("recap").innerHTML = `${sumCard}${chart}<div class="grid2">
+      ${tile("📖", pages, "pages read", delta(pages, sum(pd.reads, (x) => x.pages), true))}${tile("📅", `${daysRead}/${days.length || daysInMonth(mk)}`, "days you read", delta(daysRead, pDaysRead, true))}
+      ${tile("📚", finished.length, finished.length === 1 ? "book finished" : "books finished", delta(finished.length, pFinished, true))}${tile("⏱️", mins >= 60 ? Math.round(mins / 6) / 10 + "h" : mins + "m", "time reading", delta(mins, sum(pd.reads, (x) => x.minutes), true))}
+      ${tile("💸", money(spent), "spent", delta(spent, pSpent, false))}${tile("💰", r != null ? r + "%" : "—", "savings rate", delta(r, rate(pInc, pSpent), true, true))}
+      ${tile("😩", money(regret), "regret spending", delta(regret, sum(pd.expenses.filter((e) => e.mood === "regret"), (e) => e.amount), false))}${tile("🧊", noSpend, "no-spend days", delta(noSpend, pNoSpend, true))}
     </div><div style="height:12px"></div>
     ${topBook ? `<div class="card"><div class="muted small">Book of the month</div><h3>${esc(topBook[0])}</h3><div class="muted small">${topBook[1]} pages</div></div>` : ""}
     ${top ? `<div class="card"><div class="muted small">Biggest spending category</div><h3>${catEmoji(top[0])} ${esc(top[0])}</h3><div class="muted small">${money(top[1])} · ${Math.round((top[1] / spent) * 100)}% of the month</div></div>` : ""}`;
+  wireBudgetChart();
   $("journalList").innerHTML = journal.length ? [...journal].sort((a, b) => b.date.localeCompare(a.date)).map((j) => `<div class="insight"><div class="muted small">${fmtDate(j.date)}</div><div class="quote" style="font-size:16px">${esc(j.text)}</div></div>`).join("") : `<div class="empty">No lines yet this month.</div>`;
   $("moodCard").innerHTML = moodInsights();
   const priced = S.books.filter((b) => b.price && b.totalPages && b.status === "finished").map((b) => ({ b, cpp: b.price / b.totalPages })).sort((a, c) => a.cpp - c.cpp);
@@ -603,10 +647,10 @@ function moodInsights() {
     const [c, v] = Object.entries(groupSum(regret, "category", (e) => e.amount)).sort((a, b) => b[1] - a[1])[0];
     out.push(`🎯 Most regretted: <b class="gold">${catEmoji(c)} ${esc(c)}</b> (${money(v)}). ${Math.round((sum(regret, (e) => e.amount) / total) * 100)}% of all spending felt like regret.`);
   }
-  const wk = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], byW = Array(7).fill(0), cntW = Array(7).fill(0);
+  const wk = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"], byW = Array(7).fill(0), cntW = Array(7).fill(0);
   days.forEach((d) => { const w = new Date(d + "T00:00:00").getDay(); byW[w] += spentOn(d, ex); cntW[w]++; });
   const avgW = byW.map((v, i) => (cntW[i] ? v / cntW[i] : 0)), maxW = avgW.indexOf(Math.max(...avgW));
-  if (avgW[maxW] > 0) out.push(`📅 <b class="gold">${wk[maxW]}days</b> are your most expensive: ${short(avgW[maxW])} on average.`);
+  if (avgW[maxW] > 0) out.push(`📅 <b class="gold">${wk[maxW]}</b> are your most expensive: ${short(avgW[maxW])} on average.`);
   const byM = groupSum(ex, "method", (e) => e.amount), cash = byM.Cash || 0;
   if (cash && total) out.push(`💵 Cash is ${Math.round((cash / total) * 100)}% of your spending. Cash is the easiest money to lose track of.`);
   const ns = days.filter((d) => spentOn(d, ex) === 0).length;
@@ -639,6 +683,44 @@ function heatmap(kind) {
   return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:300px">${labels}${cells}</svg></div><div class="muted small" style="margin-top:8px">${legend}</div>${kind === "read" ? `<div class="muted small" style="margin-top:6px">${cnt} reading days in the last 6 months · longest streak ${longestStreak(S.reads.map((r) => r.date))} days</div>` : ""}`;
 }
 
+function budgetChart(mk, expenses, start) {   // running budget balance, one point per counted day
+  const b = monthBudget(mk), dd = budgetDays(mk); let run = start;
+  const pts = dd.map((ds) => { run += b - spentOn(ds, expenses); return { ds, v: run, sp: spentOn(ds, expenses) }; });
+  const head = `<h3>Budget balance, day by day</h3><div class="muted small">Each day adds ${money(b)}; spending takes it away. Aim for the line to finish at 0 or above.</div>`;
+  if (pts.length < 2) return `<div class="card">${head}<div class="empty" style="padding:14px 0 4px">The line appears once you have two days of budget.</div></div>`;
+  const W = 340, H = 170, L = 8, Rr = 52, T = 14, B = 22, n = daysInMonth(mk);
+  const lo = Math.min(0, ...pts.map((p) => p.v)), hi = Math.max(0, ...pts.map((p) => p.v)), span = hi - lo || 1;
+  const x = (ds) => L + ((Number(ds.slice(8)) - 1) / Math.max(1, n - 1)) * (W - L - Rr), y = (v) => T + ((hi - v) / span) * (H - T - B);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${x(p.ds).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+  const y0 = y(0), x1 = x(pts[0].ds), xn = x(pts[pts.length - 1].ds), last = pts[pts.length - 1];
+  const area = `${line}L${xn.toFixed(1)},${y0.toFixed(1)}L${x1.toFixed(1)},${y0.toFixed(1)}Z`;
+  const ticks = [[1, "start"], [Math.ceil(n / 2), "middle"], [n, "end"]].map(([d, an]) => `<text x="${an === "end" ? W - Rr : x(`${mk}-${pad(d)}`)}" y="${H - 6}" font-size="10" fill="#8c877c" text-anchor="${an}">${d} ${monthLabel(mk, { month: "short" })}</text>`).join("");
+  const svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" class="bchart" style="margin-top:10px;touch-action:pan-y">
+    <defs><clipPath id="bcUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="bcDn"><rect x="0" y="${y0}" width="${W}" height="${H}"/></clipPath></defs>
+    <path d="${area}" fill="${GOLD}" opacity=".14" clip-path="url(#bcUp)"/><path d="${area}" fill="${RED}" opacity=".10" clip-path="url(#bcDn)"/>
+    <line x1="${L}" x2="${W - Rr}" y1="${y0}" y2="${y0}" stroke="#8c877c" stroke-dasharray="3 4" stroke-width="1"/>
+    <text x="${W - Rr + 6}" y="${y0 + 3.5}" font-size="10" fill="#8c877c">0</text>
+    <path d="${line}" fill="none" stroke="${GOLD}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${xn}" cy="${y(last.v)}" r="4" fill="${last.v >= 0 ? GOLD : RED}" stroke="#0f0f0f" stroke-width="2"/>
+    <text x="${xn + 8}" y="${y(last.v) + (Math.abs(y(last.v) - y0) < 12 ? (last.v >= 0 ? -6 : 14) : 4)}" font-size="11" fill="#f5f2ea" font-weight="600">${short(Math.abs(last.v)).replace(CURRENCY, last.v < 0 ? "−" + CURRENCY : CURRENCY)}</text>
+    ${ticks}
+    <g class="bhover" style="display:none"><line y1="${T}" y2="${H - B}" stroke="#8c877c" stroke-width="1"/><circle r="4" stroke="#0f0f0f" stroke-width="2"/></g>
+  </svg><div class="btip muted small" style="min-height:18px;margin-top:4px">Tap the line to see any day.</div>`;
+  S.bchart = { pts: pts.map((p) => ({ ...p, cx: x(p.ds), cy: y(p.v) })), W };
+  return `<div class="card">${head}${svg}</div>`;
+}
+function wireBudgetChart() {
+  const svg = document.querySelector("#recap .bchart"); if (!svg || !S.bchart) return;
+  const g = svg.querySelector(".bhover"), tip = svg.parentElement.querySelector(".btip"), { pts, W } = S.bchart;
+  const show = (ev) => {
+    const r = svg.getBoundingClientRect(), mx = ((ev.clientX - r.left) / r.width) * W;
+    const p = pts.reduce((a, c) => (Math.abs(c.cx - mx) < Math.abs(a.cx - mx) ? c : a));
+    g.style.display = ""; g.querySelector("line").setAttribute("x1", p.cx); g.querySelector("line").setAttribute("x2", p.cx);
+    const c = g.querySelector("circle"); c.setAttribute("cx", p.cx); c.setAttribute("cy", p.cy); c.setAttribute("fill", p.v >= 0 ? GOLD : RED);
+    tip.innerHTML = `<b style="color:var(--ink)">${fmtDate(p.ds)}</b> · balance <b style="color:${p.v >= 0 ? GOLD : RED}">${money(p.v)}</b> · spent ${money(p.sp)}`;
+  };
+  svg.addEventListener("pointerdown", show); svg.addEventListener("pointermove", show);
+}
 function barChart(groups, colors, fmt, legend) {          // groups: [{label, vals:[...]}]
   const W = 340, H = 150, top = 14, bottom = 22, n = groups.length, k = groups[0]?.vals.length || 1;
   const max = Math.max(1, ...groups.flatMap((g) => g.vals));

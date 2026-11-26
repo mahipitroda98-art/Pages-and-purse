@@ -67,6 +67,10 @@ nav button span{display:block;font-size:22px;filter:grayscale(1);opacity:.7}
 nav button.on{color:var(--gold)} nav button.on span{filter:none;opacity:1}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;z-index:10;align-items:flex-end;justify-content:center}
 .overlay.show{display:flex}
+.sheetXbar{position:sticky;top:0;height:0;z-index:5;display:flex;justify-content:flex-end}
+.sheetX{width:36px;height:36px;margin:-6px -4px 0 0;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-size:17px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;box-shadow:0 2px 8px rgba(0,0,0,.6)}
+.sheetX:active{background:var(--golddim);border-color:var(--gold)}
+.sheet > h3:nth-child(2),.sheet > .row:nth-child(2){padding-right:44px}
 .sheet{background:#0c0c0c;border-top:1px solid var(--gold);width:100%;max-width:560px;border-radius:20px 20px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:90vh;overflow:auto;animation:up .22s ease}
 @keyframes up{from{transform:translateY(40px);opacity:0}}
 .banner{background:var(--golddim);border:1px solid var(--gold);border-radius:14px;padding:12px;margin:12px 0 0}

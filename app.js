@@ -109,9 +109,12 @@ function moneyChanged(name, a, b) {
 // ---------- ui helpers ----------
 let toastT;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toastT); toastT = setTimeout(() => (t.style.display = "none"), 2800); }
-function openSheet(html, onMount) { $("sheet").innerHTML = html; $("overlay").classList.add("show"); onMount && onMount($("sheet")); }
+const SHEET_X = `<div class="sheetXbar"><button type="button" class="sheetX" aria-label="Close">✕</button></div>`;
+function setSheet(html) { $("sheet").innerHTML = SHEET_X + html; }
+function openSheet(html, onMount) { setSheet(html); $("overlay").classList.add("show"); $("sheet").scrollTop = 0; onMount && onMount($("sheet")); }
 function closeSheet() { $("overlay").classList.remove("show"); }
-$("overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") closeSheet(); });
+$("overlay").addEventListener("click", (e) => { if (e.target.id === "overlay" || e.target.closest(".sheetX")) closeSheet(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("overlay").classList.contains("show")) closeSheet(); });
 function chips(el, options, selected, onPick) {
   el.innerHTML = options.map(([v, label]) => `<button type="button" class="chip ${v === selected ? "on" : ""}" data-v="${esc(v)}">${label}</button>`).join("");
   el.querySelectorAll(".chip").forEach((b) => b.onclick = () => { el.querySelectorAll(".chip").forEach((x) => x.classList.remove("on")); b.classList.add("on"); onPick(b.dataset.v); });
@@ -1061,7 +1064,7 @@ async function bookDetail(b) {
   openSheet(draw(null), wire);
   try {
     const reads = await fetchWhere("reads", [["bookId", "==", id]]);
-    if ($("overlay").classList.contains("show") && $("dEdit")) { $("sheet").innerHTML = draw(reads); wire(); }
+    if ($("overlay").classList.contains("show") && $("dEdit")) { setSheet(draw(reads)); wire(); }
   } catch {}
 }
 function reviewSheet(b, back) {

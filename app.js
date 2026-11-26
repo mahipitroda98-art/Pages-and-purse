@@ -385,7 +385,7 @@ function renderToday() {
   } else if (document.activeElement?.id !== "jText") {
     $("journalCard").innerHTML = `<div class="muted small">✍️ Today in one line</div><div class="qa" style="margin-top:6px"><input id="jText" maxlength="200" placeholder="What made today worth remembering?" value="${esc(j?.text || "")}"><button class="primary" id="jSave">Save</button></div>`;
     const go = () => { const v = $("jText").value.trim(); if (!v) return; save("journal", { date: t, text: v, ts: Date.now() }, t); S.editJournal = false; $("jText").blur(); toast("Today's line saved ✍️"); };
-    $("jSave").onclick = go; $("jText").onkeydown = (e) => e.key === "Enter" && go();
+    $("jSave").onclick = go; $("jText").onkeydown = (e) => { if (e.key === "Enter") go(); };
   }
 
   // quote of the day

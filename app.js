@@ -357,12 +357,15 @@ function renderToday() {
   if (nSms && !S.smsPrompted && !$("overlay").classList.contains("show")) { S.smsPrompted = true; setTimeout(() => smsSheet(), 400); }
 
   const goal = Number(S.settings.pageGoal) || 1, pages = pagesOn(t);
-  const budget = Number(S.settings.dailyBudget) || 0, spent = spentOn(t), left = budget - spent;
+  // daily budget carries over: each day of this month adds the budget, all spending this month is taken off
+  const budget = Number(S.settings.dailyBudget) || 0, spent = spentOn(t);
+  const mDays = monthDays(mkey(now)); if (!mDays.includes(t)) mDays.push(t);
+  const left = budget * mDays.length - sum(mDays, (ds) => spentOn(ds));
   $("ringRead").innerHTML = ringSVG(pages / goal, GOLD, pages >= goal ? "🏆" : "📖");
   $("readBig").textContent = `${pages}/${goal}`;
-  $("ringMoney").innerHTML = ringSVG(budget ? left / budget : 0, left >= 0 ? GOLD2 : RED, left >= 0 ? "💰" : "⚠️");
-  $("moneyBig").textContent = money(Math.abs(left));
-  $("moneySub").textContent = left >= 0 ? `left of ${money(budget)}` : "over budget today";
+  $("ringMoney").innerHTML = ringSVG(budget ? Math.max(0, Math.min(1, left / budget)) : 0, left >= 0 ? GOLD2 : RED, left >= 0 ? "💰" : "⚠️");
+  $("moneyBig").textContent = money(left);
+  $("moneySub").textContent = `${left >= 0 ? "left to spend" : "over budget"} · ${money(spent)} spent today`;
   $("stRead").textContent = readStreak();
   $("stSpend").textContent = noSpendStreak();
 

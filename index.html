@@ -138,11 +138,7 @@ body:has(.demobar){padding-top:0}
     <h1 id="pageTitle">Page —</h1>
     <div id="backupBanner"></div>
     <div id="smsBanner"></div>
-    <div class="card" style="margin-top:14px">
-      <div class="qa"><input id="qaInput" placeholder="250 lunch upi · read 20 pages" autocomplete="off" enterkeyhint="done"><button class="primary" id="qaAdd">Add</button></div>
-      <div class="preview" id="qaPreview"></div>
-      <div class="muted small" id="qaHelp">Quick add: <span class="gold">250 lunch</span> · <span class="gold">read 30 pages</span> · <span class="gold">salary 50000</span> · <span class="gold">q: a line</span> · <span class="gold">n: a thought on my book</span> · <span class="gold">j: today was…</span></div>
-    </div>
+    <div class="card" id="journalCard" style="margin-top:14px"></div>
     <div class="rings">
       <div class="card ring"><svg viewBox="0 0 120 120" id="ringRead"></svg><div class="big" id="readBig">0</div><div class="muted small">pages today</div></div>
       <div class="card ring"><svg viewBox="0 0 120 120" id="ringMoney"></svg><div class="big" id="moneyBig">0</div><div class="muted small" id="moneySub">left today</div></div>
@@ -156,7 +152,11 @@ body:has(.demobar){padding-top:0}
       <button class="primary" id="btnSpendNow">💸 Add expense</button>
     </div>
     <div class="card" style="margin-top:12px" id="timerCard"></div>
-    <div class="card" id="journalCard"></div>
+    <div class="card">
+      <div class="qa"><input id="qaInput" placeholder="250 lunch upi · read 20 pages" autocomplete="off" enterkeyhint="done"><button class="primary" id="qaAdd">Add</button></div>
+      <div class="preview" id="qaPreview"></div>
+      <div class="muted small" id="qaHelp">Quick add: <span class="gold">250 lunch</span> · <span class="gold">read 30 pages</span> · <span class="gold">salary 50000</span> · <span class="gold">q: a line</span> · <span class="gold">n: a thought on my book</span> · <span class="gold">j: today was…</span></div>
+    </div>
     <div id="qotd"></div>
     <div id="saveCards"></div>
     <h2>Today's page</h2>

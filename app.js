@@ -16,7 +16,7 @@ const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
 });
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-const COLS = ["books", "reads", "expenses", "income", "quotes", "journal", "notes", "goals", "adjust", "months"];
+const COLS = ["books", "reads", "expenses", "income", "quotes", "journal", "notes", "goals", "adjust", "months", "words"];
 const RANGED = ["reads", "expenses", "income", "journal", "adjust"];   // date-based collections
 
 // ---------- helpers ----------
@@ -51,7 +51,7 @@ const GOLD = "#E8B23A", GOLD2 = "#F5D78E", RED = "#e5484d", GREEN = "#46a758";
 const S = {
   uid: null, email: null,
   settings: { pageGoal: 20, yearGoal: 12, dailyBudget: 500, bookPrice: 400, method: "UPI", lastBackup: null, startDate: null },
-  books: [], quotes: [], notes: [], reads: [], expenses: [], income: [], journal: [], inbox: [], goals: [], adjust: [], months: [],
+  books: [], quotes: [], notes: [], words: [], reads: [], expenses: [], income: [], journal: [], inbox: [], goals: [], adjust: [], months: [],
   goalSpent: {}, ready: false,
   moneyFilter: "all", smsPrompted: false,
   liveStart: null, viewMonth: mkey(new Date()), insMode: "month", insYear: new Date().getFullYear(), monthCache: {}, unsub: [],
@@ -167,7 +167,7 @@ onAuthStateChanged(auth, async (user) => {
 function startListeners() {
   const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 6);   // ~6 months live: heatmaps, trends, insights
   S.liveStart = dstr(d);
-  const waiting = new Set(["settings", "books", "quotes", "notes", "goals", "months", ...RANGED]);
+  const waiting = new Set(["settings", "books", "quotes", "notes", "words", "goals", "months", ...RANGED]);
   const arrived = (k) => { if (waiting.delete(k) && !waiting.size) onReady(); };
   let first = true;
   S.unsub.push(onSnapshot(userDoc(), (snap) => {
@@ -175,7 +175,7 @@ function startListeners() {
     if (!S.settings.startDate) saveSettings({ startDate: today() });
     render(); if (first) { first = false; maybeAutoBackup(); } arrived("settings");
   }));
-  for (const c of ["books", "quotes", "notes", "goals", "months"]) S.unsub.push(onSnapshot(col(c), (q) => { S[c] = q.docs.map((x) => x.data()); render(); arrived(c); }));
+  for (const c of ["books", "quotes", "notes", "words", "goals", "months"]) S.unsub.push(onSnapshot(col(c), (q) => { S[c] = q.docs.map((x) => x.data()); render(); arrived(c); }));
   for (const c of RANGED)
     S.unsub.push(onSnapshot(query(col(c), where("date", ">=", S.liveStart)), (q) => { S[c] = q.docs.map((x) => x.data()); render(); arrived(c); }));
   S.unsub.push(onSnapshot(collection(db, "inbox"), (q) => {          // bank SMS dropped in by your iPhone Shortcut
@@ -1164,6 +1164,7 @@ async function bookDetail(b) {
   const id = b.id, again = () => bookDetail(S.books.find((x) => x.id === id));
   const notes = S.notes.filter((n) => n.bookId === id).sort((a, c) => c.date.localeCompare(a.date) || (c.ts || 0) - (a.ts || 0));
   const quotes = S.quotes.filter((q) => q.bookId === id || (!q.bookId && q.bookTitle === b.title)).sort((a, c) => (a.page || 0) - (c.page || 0));
+  const words = S.words.filter((w) => w.bookId === id).sort((a, c) => (c.ts || 0) - (a.ts || 0));
   const draw = (reads) => `
     <div class="row" style="align-items:flex-start;gap:14px">${coverImg(b, 96, 144)}
       <div class="grow"><h3 style="font-size:22px;line-height:1.25">${esc(b.title)}</h3>
@@ -1181,7 +1182,7 @@ async function bookDetail(b) {
     </div>` : `<div class="muted small" style="margin:14px 0">Loading reading history…</div>`}
     <div class="chips" style="margin-top:14px">
       ${b.status === "reading" ? `<button class="chip on" id="dRead">📖 Log reading</button>` : ""}
-      <button class="chip" id="dNote">🗒️ Add note</button><button class="chip" id="dQuote">❝ Add quote</button>
+      <button class="chip" id="dNote">🗒️ Add note</button><button class="chip" id="dQuote">❝ Add quote</button><button class="chip" id="dWord">🔤 Add word</button>
       <button class="chip" id="dReview">⭐ ${b.review || b.rating ? "Edit review" : "Write review"}</button><button class="chip" id="dEdit">✏️ Edit details</button>
     </div>
     <h2>⭐ My review</h2>
@@ -1190,11 +1191,15 @@ async function bookDetail(b) {
     <h2>🗒️ My notes <span class="muted small" style="font-family:var(--sans)">${notes.length || ""}</span></h2>
     <div class="card">${notes.length ? notes.map((n) => `<div class="insight" data-note="${n.id}"><div class="muted small">${fmtDate(n.date)}</div><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") : `<div class="muted small">Your daily lines about this book will collect here.</div>`}</div>
     <h2>❝ Quotes <span class="muted small" style="font-family:var(--sans)">${quotes.length || ""}</span></h2>
-    <div class="card">${quotes.length ? quotes.map((q) => `<div class="insight" data-quote="${q.id}"><div class="quote" style="font-size:16px">“${esc(q.text)}”</div><div class="muted small">${q.page ? "p. " + q.page : ""}${q.note ? " · " + esc(q.note) : ""}</div></div>`).join("") : `<div class="muted small">No quotes saved from this book yet.</div>`}</div>`;
+    <div class="card">${quotes.length ? quotes.map((q) => `<div class="insight" data-quote="${q.id}"><div class="quote" style="font-size:16px">“${esc(q.text)}”</div><div class="muted small">${q.page ? "p. " + q.page : ""}${q.note ? " · " + esc(q.note) : ""}</div></div>`).join("") : `<div class="muted small">No quotes saved from this book yet.</div>`}</div>
+    <h2>🔤 Words <span class="muted small" style="font-family:var(--sans)">${words.length || ""}</span></h2>
+    <div class="card">${words.length ? words.map((w) => `<div class="insight" data-word="${w.id}" style="cursor:pointer"><div><b>${esc(w.word)}</b>${w.pos ? ` <span class="muted small">${esc(w.pos)}</span>` : ""}</div>${w.meaning ? `<div class="small" style="margin-top:2px">${esc(w.meaning)}</div>` : `<div class="small muted">No meaning yet. Tap to add one.</div>`}${w.example ? `<div class="quote small" style="margin-top:2px;font-size:14px">“${esc(w.example)}”</div>` : ""}</div>`).join("") : `<div class="muted small">New word in this book? Tap 🔤 Add word and the meaning is filled in for you.</div>`}</div>`;
   const wire = () => {
     if ($("dRead")) $("dRead").onclick = () => readSheet(null, id);
     $("dNote").onclick = () => noteSheet(null, id, again);
     $("dQuote").onclick = () => quoteSheet(null, id, again);
+    $("dWord").onclick = () => wordSheet(null, id, again);
+    $("sheet").querySelectorAll("[data-word]").forEach((el) => el.onclick = () => wordSheet(S.words.find((w) => w.id === el.dataset.word), id, again));
     $("dReview").onclick = () => reviewSheet(b, again);
     $("dEdit").onclick = () => bookSheet(b);
     $("sheet").querySelectorAll("[data-note]").forEach((el) => el.onclick = () => noteSheet(S.notes.find((n) => n.id === el.dataset.note), id, again));
@@ -1221,6 +1226,73 @@ function reviewSheet(b, back) {
       save("books", { rating, review, reviewedAt: today() }, b.id); closeSheet(); toast("Review saved ⭐"); back && setTimeout(back, 80);
     };
     $("rvLater").onclick = () => { closeSheet(); back && setTimeout(back, 80); };
+  });
+}
+// ---------- vocabulary: meanings come from the free dictionary at dictionaryapi.dev ----------
+async function lookupWord(word) {   // → { phonetic, senses: [{ pos, def, ex }] }, null if the word isn't found; throws when offline
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word.toLowerCase())}`, { signal: ctl.signal });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error("lookup " + res.status);
+    const data = await res.json(), senses = [];
+    for (const en of data) for (const m of en.meanings || []) for (const d of m.definitions || []) if (d.definition) senses.push({ pos: m.partOfSpeech || "", def: d.definition, ex: d.example || "" });
+    const phonetic = data.map((e) => e.phonetic || (e.phonetics || []).map((p) => p.text).find(Boolean)).find(Boolean) || "";
+    return senses.length ? { phonetic, senses: senses.slice(0, 10) } : null;
+  } finally { clearTimeout(t); }
+}
+const bestSense = (r) => r.senses.find((x) => x.ex) || r.senses[0];
+function sayWord(word) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(word); u.lang = "en-US"; speechSynthesis.speak(u); } catch (e) { /* no speech on this device */ } }
+function wordSheet(w, bookId, back) {
+  const book = S.books.find((b) => b.id === (w?.bookId || bookId));
+  const senseList = (r) => r.senses.map((x, i) => `<div class="insight" data-sense="${i}" style="cursor:pointer"><span class="muted small">${esc(x.pos)}</span><div class="small">${esc(x.def)}</div>${x.ex ? `<div class="quote small" style="font-size:14px">“${esc(x.ex)}”</div>` : ""}</div>`).join("");
+  if (!w) {   // new word: type it, press Enter, and it is looked up and saved
+    openSheet(`<h3>🔤 New word</h3>${book ? `<p class="muted small" style="margin-top:4px">From ${esc(book.title)}</p>` : ""}
+      <div class="qa" style="margin-top:10px"><input id="wWord" placeholder="e.g. serendipity" autocomplete="off" autocapitalize="none" enterkeyhint="search"><button class="primary" id="wAdd">Add</button></div>
+      <div class="muted small" id="wMsg" style="margin-top:10px">Type one word and press Enter. Its meaning and an example are found online.</div>
+      <div id="wManual" style="display:none;margin-top:6px"><label>Meaning</label><textarea id="wMean" rows="3"></textarea><label>Example (optional)</label><textarea id="wEx" rows="2"></textarea><button class="primary full" id="wSave">Save word</button></div>`, () => {
+      setTimeout(() => $("wWord").focus(), 250);
+      const go = async () => {
+        const word = $("wWord").value.trim().replace(/\s+/g, " "); if (!word) return;
+        if (S.words.some((x) => x.bookId === book?.id && x.word.toLowerCase() === word.toLowerCase())) return toast(`“${word}” is already saved for this book`);
+        const base = { word, bookId: book?.id || null, bookTitle: book?.title || "", date: today(), ts: Date.now() };
+        $("wAdd").disabled = true; $("wMsg").textContent = "Looking it up…"; $("wManual").style.display = "none";
+        let r = null, offline = false;
+        try { r = await lookupWord(word); } catch (e) { offline = true; }
+        if (!$("wWord")) return;   // sheet was closed meanwhile
+        $("wAdd").disabled = false;
+        if (r) {
+          const x = bestSense(r);
+          save("words", { ...base, phonetic: r.phonetic, pos: x.pos, meaning: x.def, example: x.ex });
+          closeSheet(); toast(`🔤 ${word}: saved with its meaning`); back && setTimeout(back, 80); return;
+        }
+        $("wMsg").textContent = offline ? "Couldn't reach the dictionary (offline?). Add the meaning yourself, or save the word now and look it up later." : `No meaning found online for “${word}”. Check the spelling, or add the meaning yourself.`;
+        $("wManual").style.display = ""; $("wMean").value = ""; $("wEx").value = "";
+        $("wSave").onclick = () => { save("words", { ...base, meaning: $("wMean").value.trim(), example: $("wEx").value.trim() }); closeSheet(); toast(`🔤 ${word} saved`); back && setTimeout(back, 80); };
+      };
+      $("wAdd").onclick = go; $("wWord").onkeydown = (e) => { if (e.key === "Enter") go(); };
+    });
+    return;
+  }
+  // saved word: edit it, or swap to another meaning from the dictionary
+  openSheet(`<div class="row" style="gap:10px;padding-right:44px"><h3 style="font-size:24px">${esc(w.word)}</h3><button class="ghost sm" id="wSay" aria-label="Say it">🔊</button></div>
+    <div class="muted small" style="margin-top:2px">${[w.phonetic, w.pos].filter(Boolean).map(esc).join(" · ")}${w.bookTitle ? `${w.phonetic || w.pos ? " · " : ""}from ${esc(w.bookTitle)}` : ""}</div>
+    <label style="margin-top:12px;display:block">Meaning</label><textarea id="wMean" rows="3">${esc(w.meaning || "")}</textarea>
+    <label>Example</label><textarea id="wEx" rows="2" placeholder="Add your own sentence, or the line from the book">${esc(w.example || "")}</textarea>
+    <button class="primary full" id="wSave">Save</button>
+    <h2 style="font-size:17px">Other meanings</h2><div class="card" id="wSenses"><div class="muted small">Looking it up…</div></div>
+    <button class="danger full" id="wDel">Delete word</button>`, () => {
+    let pos = w.pos || "", phonetic = w.phonetic || "";
+    $("wSay").onclick = () => sayWord(w.word);
+    $("wSave").onclick = () => { save("words", { meaning: $("wMean").value.trim(), example: $("wEx").value.trim(), pos, phonetic }, w.id); closeSheet(); toast("Saved ✓"); back && setTimeout(back, 80); };
+    $("wDel").onclick = () => { if (confirm(`Delete “${w.word}”?`)) { remove("words", w.id); closeSheet(); back && setTimeout(back, 80); } };
+    lookupWord(w.word).then((r) => {
+      const box = $("wSenses"); if (!box || !$("wDel")) return;
+      if (!r) return (box.innerHTML = `<div class="muted small">No meanings found online for this word.</div>`);
+      if (!phonetic) phonetic = r.phonetic;
+      box.innerHTML = `<div class="muted small" style="margin-bottom:4px">Tap one to use it.</div>${senseList(r)}`;
+      box.querySelectorAll("[data-sense]").forEach((el) => el.onclick = () => { const x = r.senses[el.dataset.sense]; $("wMean").value = x.def; $("wEx").value = x.ex; pos = x.pos; toast("Tap Save to keep it"); });
+    }).catch(() => { if ($("wSenses")) $("wSenses").innerHTML = `<div class="muted small">Couldn't reach the dictionary. Try again when you're online.</div>`; });
   });
 }
 function noteSheet(n, bookId, back) {

@@ -55,7 +55,14 @@ label{font-size:13px;color:var(--muted)}
 .plus{color:var(--gold2)}
 .bar{height:6px;background:#1a1a1a;border-radius:6px;overflow:hidden;margin-top:6px}
 .bar>div{height:100%;background:var(--gold)}
-.shelf{display:flex;align-items:flex-end;gap:4px;padding:12px 10px 0;min-height:110px;border-bottom:10px solid #6b5016;border-radius:4px;overflow-x:auto}
+.shelfCard{background:radial-gradient(120% 90% at 50% 0%,#1d170c,var(--card) 70%)}
+.shelf{display:flex;align-items:flex-end;gap:4px;padding:12px 10px 0;min-height:110px;overflow-x:auto}
+.plank{height:12px;border-radius:2px 2px 4px 4px;background:linear-gradient(#8a6820,#5c4512 60%,#3d2e0c);box-shadow:0 6px 10px -4px rgba(0,0,0,.8)}
+.ghostspine{flex:0 0 auto;border:1.5px dashed #3a2d10;border-bottom:0;border-radius:3px 3px 0 0;background:rgba(232,178,58,.03)}
+.shelfMsg{font-size:13px;text-align:center;padding:4px 8px 6px;line-height:1.5}
+.hero{background:linear-gradient(160deg,#1c160a,var(--card) 55%);border-color:#3a2d10;cursor:pointer}
+.pace{font-size:13px;margin-top:12px;padding:8px 10px;border-radius:10px;background:#0a0a0a;color:var(--muted)}.pace b{color:var(--gold2);font-weight:600}
+.heroBtns{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}.heroBtns button{flex:1 1 auto;padding:8px 6px;font-size:13px}
 .spine{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;padding:6px 3px;border-radius:3px;color:#000;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:100px;flex:0 0 auto}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}
 .chip{padding:8px 12px;border-radius:20px;background:#080808;border:1px solid var(--line);font-size:14px}
@@ -191,7 +198,7 @@ body:has(.demobar){padding-top:0}
     <h2>Reading now</h2>
     <div id="readingList"></div>
     <h2>Your shelf</h2>
-    <div class="card"><div class="shelf" id="shelf"></div><p class="muted small" id="shelfNote" style="margin:10px 0 0"></p></div>
+    <div class="card shelfCard"><div id="shelfEmpty"></div><div class="shelf" id="shelf"></div><div class="plank"></div><p class="muted small" id="shelfNote" style="margin:10px 0 0"></p></div>
     <h2>Up next</h2>
     <div id="nextList"></div>
     <div class="row between"><h2>🛒 Wishlist</h2><button class="ghost sm" id="btnAddWish">+ Wish</button></div>

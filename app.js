@@ -475,18 +475,45 @@ function renderBooks() {
   const done = by("finished").sort((a, b) => (a.finishedAt || "").localeCompare(b.finishedAt || ""));
   const year = String(new Date().getFullYear()), goal = Number(S.settings.yearGoal) || 12;
   const thisYear = done.filter((b) => (b.finishedAt || "").startsWith(year)).length;
-  // pace is measured from Jan 1, or from the day you started using Chapters if that was this year
+  // a year you started partway through gets a fair share of the yearly goal, and pace is measured from that day
   const y0 = new Date(+year, 0, 1), y1 = new Date(+year + 1, 0, 1), st = S.settings.startDate ? new Date(S.settings.startDate + "T00:00:00") : y0;
   const from = st > y0 ? st : y0, elapsed = Math.max(0, (Date.now() - from) / 864e5), span = (y1 - from) / 864e5;
-  const expected = goal * elapsed / span, diff = thisYear - expected;
-  $("goalCard").innerHTML = `<div class="row between"><div><div class="muted small">${year} reading goal</div><div class="stat">${thisYear} <span class="muted" style="font-size:18px">of ${goal} books</span></div></div>
-    <span class="tag">${Math.abs(diff) < 0.5 ? "On track ✓" : diff > 0 ? `${diff.toFixed(1)} ahead 🚀` : `${(-diff).toFixed(1)} behind`}</span></div>
-    <div class="bar" style="height:8px;position:relative"><div style="width:${Math.min(100, (thisYear / goal) * 100)}%"></div></div>
-    <div class="muted small" style="margin-top:6px">${thisYear >= goal ? "🏆 Goal reached! Raise it in Settings?" : `At this point in the year you'd have ${expected.toFixed(1)}. ${goal - thisYear} to go.`}</div>`;
+  const partial = from > y0, goalNow = partial ? Math.max(1, Math.round((goal * span) / 365)) : goal;
+  const expected = goalNow * elapsed / span, diff = thisYear - expected;
+  const nowReading = by("reading")[0], est = nowReading ? finishEstimate(nowReading).replace(" · finish ≈ ", "") : "";
+  const pct = Math.min(1, thisYear / goalNow), r = 34, c = 2 * Math.PI * r;
+  $("goalCard").innerHTML = `<div class="row" style="gap:16px">
+      <svg viewBox="0 0 84 84" width="84" height="84" style="flex:none"><circle cx="42" cy="42" r="${r}" fill="none" stroke="#1a1a1a" stroke-width="8"/>
+        <circle cx="42" cy="42" r="${r}" fill="none" stroke="${GOLD}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - pct)}" transform="rotate(-90 42 42)"/>
+        <text x="42" y="40" text-anchor="middle" font-size="20" fill="#f5f2ea" font-family="Georgia,serif">${thisYear}</text><text x="42" y="56" text-anchor="middle" font-size="10" fill="#8c877c">of ${goalNow}</text></svg>
+      <div class="grow"><div class="row between"><div class="muted small">${year} reading goal</div>
+        <span class="tag">${thisYear >= goalNow ? "Done 🏆" : Math.abs(diff) < 0.5 ? "On track ✓" : diff > 0 ? `${diff.toFixed(1)} ahead 🚀` : `${(-diff).toFixed(1)} behind`}</span></div>
+        <div style="font-family:var(--serif);font-size:19px;margin-top:4px">${thisYear >= goalNow ? "Goal reached!" : `${goalNow - thisYear} book${goalNow - thisYear === 1 ? "" : "s"} to go`}</div>
+        <div class="muted small" style="margin-top:4px">${thisYear >= goalNow ? "Raise it in Settings?" : nowReading && est ? `Finish <b style="color:var(--ink)">${esc(nowReading.title)}</b> by ${est} and you're at ${thisYear + 1} of ${goalNow}.` : `${goalNow - thisYear} to go by 31 Dec.`}</div></div></div>
+    ${partial ? `<div class="muted small" style="margin-top:10px">You started on ${fmtDate(S.settings.startDate, { day: "numeric", month: "short" })}, so this year's goal is ${goalNow} (your ${goal} a year, for the weeks left). The full ${goal} counts from 1 Jan.</div>` : ""}`;
   const card = (b) => `<div class="card" data-book="${b.id}"><div class="row" style="align-items:flex-start;gap:12px">${coverImg(b, 52, 78)}<div class="grow">
       <div class="row between"><div class="grow"><h3>${esc(b.title)}</h3><div class="muted small">${esc(b.author || "")}${b.publisher ? " · " + esc(b.publisher) : ""}</div></div><div class="amt gold">${b.totalPages ? Math.round(((b.currentPage || 0) / b.totalPages) * 100) + "%" : ""}</div></div>
       ${b.totalPages ? `<div class="bar"><div style="width:${Math.min(100, ((b.currentPage || 0) / b.totalPages) * 100)}%"></div></div><div class="muted small" style="margin-top:6px">p. ${b.currentPage || 0} of ${b.totalPages}${finishEstimate(b)}</div>` : ""}</div></div></div>`;
-  $("readingList").innerHTML = by("reading").map(card).join("") || `<div class="card empty">Nothing open right now. Add a book ↑</div>`;
+  const hero = (b) => {
+    const p = b.totalPages ? Math.min(1, (b.currentPage || 0) / b.totalPages) : 0, rr = 26, cc = 2 * Math.PI * rr, left = b.totalPages ? b.totalPages - (b.currentPage || 0) : 0;
+    const days = b.startedAt ? Math.max(1, (Date.now() - new Date(b.startedAt + "T00:00:00")) / 864e5) : 0, pace = days ? ((b.currentPage || 0) - (b.startPage || 0)) / days : 0;
+    const fe = finishEstimate(b).replace(" · finish ≈ ", "");
+    return `<div class="card hero" data-book="${b.id}">
+      <div class="row" style="align-items:flex-start;gap:14px">${coverImg(b, 92, 138)}
+        <div class="grow" style="min-width:0"><h3 style="font-size:19px;line-height:1.25">${esc(b.title)}</h3><div class="muted small">${esc(b.author || "")}</div>
+          ${b.totalPages ? `<div class="row" style="gap:10px;margin-top:10px">
+            <svg viewBox="0 0 64 64" width="58" height="58" style="flex:none"><circle cx="32" cy="32" r="${rr}" fill="none" stroke="#1a1a1a" stroke-width="7"/><circle cx="32" cy="32" r="${rr}" fill="none" stroke="${GOLD}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${cc}" stroke-dashoffset="${cc * (1 - p)}" transform="rotate(-90 32 32)"/><text x="32" y="37" text-anchor="middle" font-size="14" font-weight="700" fill="#f5f2ea">${Math.round(p * 100)}%</text></svg>
+            <div class="small"><div>p. ${b.currentPage || 0} of ${b.totalPages}</div><div class="muted">${left} pages left</div></div></div>` : ""}
+        </div></div>
+      ${pace > 0 && fe ? `<div class="pace">At ~${Math.round(pace)} pages a day you'll finish around <b>${fe}</b>${left ? `. ${Math.ceil(left / 7)} pages a day would finish it in a week.` : ""}</div>` : b.totalPages ? `<div class="pace">Log your pages to see when you'll finish.</div>` : ""}
+      <div class="heroBtns"><button class="primary sm" data-act="read">📖 Log pages</button><button class="ghost sm" data-act="word">🔤 Word</button><button class="ghost sm" data-act="quote">❝ Quote</button><button class="ghost sm" data-act="note">🗒️ Note</button></div>
+    </div>`;
+  };
+  $("readingList").innerHTML = by("reading").map(hero).join("") || `<div class="card empty">Nothing open right now. Add a book ↑</div>`;
+  $("readingList").querySelectorAll("[data-act]").forEach((btn) => btn.onclick = (ev) => {
+    ev.stopPropagation(); const id = btn.closest("[data-book]").dataset.book;
+    ({ read: () => readSheet(null, id), word: () => wordSheet(null, id), quote: () => quoteSheet(null, id), note: () => noteSheet(null, id) })[btn.dataset.act]();
+  });
   $("nextList").innerHTML = by("next").map(card).join("") || `<div class="card empty">Your to-read pile is empty.</div>`;
   const fund = booksGoal() ? goalAvail(booksGoal()) : 0;
   $("wishList").innerHTML = by("wish").length ? `<div class="card">${by("wish").map((b) => `<div class="item" data-book="${b.id}">${coverImg(b, 36, 54)}<div class="grow"><div>${esc(b.title)}</div><div class="muted small">${esc(b.author || "")}</div></div>
@@ -496,7 +523,8 @@ function renderBooks() {
     if (b.cover || b.coverUrl) return `<img class="shelfcover" data-book="${b.id}" src="${esc(b.cover || b.coverUrl)}" alt="${esc(b.title)}" loading="lazy">`;
     const h = Math.max(60, Math.min(100, 50 + (b.totalPages || 200) / 10)), w = Math.max(18, Math.min(34, (b.totalPages || 200) / 18));
     return `<div class="spine" data-book="${b.id}" style="height:${h}px;width:${w}px;background:${SPINES[i % SPINES.length]}">${esc(b.title)}</div>`;
-  }).join("") || `<div class="muted small" style="padding-bottom:10px">Finished books will line up here. Tap one to see your review, notes and quotes.</div>`;
+  }).join("") + (done.length < 6 ? [70, 88, 62, 96, 76, 84, 66].slice(0, done.length ? 6 - done.length : 7).map((h, i) => `<div class="ghostspine" style="height:${h}px;width:${[24, 30, 20, 28, 26, 22, 30, 24, 26][i]}px"></div>`).join("") : "");
+  $("shelfEmpty").innerHTML = done.length ? "" : `<div class="shelfMsg">📚 Your first finished book goes here.<br><span class="muted">Tap a book on the shelf later to see your review, notes and quotes.</span></div>`;
   $("shelfNote").textContent = done.length ? `${done.length} finished · ${thisYear} in ${year} · ${sum(done, (b) => b.totalPages).toLocaleString("en-IN")} pages total` : "";
   document.querySelectorAll("#s-books [data-book]").forEach((el) => el.onclick = () => bookDetail(S.books.find((b) => b.id === el.dataset.book)));
   renderQuotes();

@@ -633,13 +633,14 @@ async function renderInsights() {
   $("recap").innerHTML = `${sumCard}${chart}<div class="grid2">
       ${tile("📖", pages.toLocaleString("en-IN"), "pages read", delta(pages, sum(pd.reads, (x) => x.pages), true), "tPages")}${tile("📅", `${daysRead}/${days.length || P.total}`, "days you read", delta(daysRead, pDaysRead, true))}
       ${tile("📚", finished.length, finished.length === 1 ? "book finished" : "books finished", delta(finished.length, pFinished, true))}${tile("⏱️", mins >= 60 ? Math.round(mins / 6) / 10 + "h" : mins + "m", "time reading", delta(mins, sum(pd.reads, (x) => x.minutes), true))}
-      ${tile("💸", money(spent), "spent", delta(spent, pSpent, false))}${tile("💰", r != null ? r + "%" : "—", "savings rate", delta(r, rate(pInc, pSpent), true, true))}
+      ${tile("💸", money(spent), "spent", delta(spent, pSpent, false), "tSpent")}${tile("💰", r != null ? r + "%" : "—", "savings rate", delta(r, rate(pInc, pSpent), true, true))}
       ${tile("😩", money(regret), "regret spending", delta(regret, sum(pd.expenses.filter((e) => e.mood === "regret"), (e) => e.amount), false))}${tile("🧊", noSpend, "no-spend days", delta(noSpend, pNoSpend, true))}
     </div><div style="height:12px"></div>
     ${topBook ? `<div class="card"><div class="muted small">Book of the ${P.noun}</div><h3>${esc(topBook[0])}</h3><div class="muted small">${topBook[1].toLocaleString("en-IN")} pages</div></div>` : ""}
     ${top ? `<div class="card"><div class="muted small">Biggest spending category</div><h3>${catEmoji(top[0])} ${esc(top[0])}</h3><div class="muted small">${money(top[1])} · ${Math.round((top[1] / spent) * 100)}% of the ${P.noun}</div></div>` : ""}`;
   wireBudgetChart();
   $("tPages").onclick = () => (P.noun === "year" ? pagesYear(S.insYear) : pagesCalendar(P.key));
+  $("tSpent").onclick = () => (P.noun === "year" ? spendYear(S.insYear) : spendCalendar(P.key));
   $("journalList").innerHTML = journal.length ? [...journal].sort((a, b) => b.date.localeCompare(a.date)).map((j) => `<div class="insight"><div class="muted small">${fmtDate(j.date)}</div><div class="quote" style="font-size:16px">${esc(j.text)}</div></div>`).join("") : `<div class="empty">No lines yet this ${P.noun}.</div>`;
   $("moodCard").innerHTML = moodInsights();
   const priced = S.books.filter((b) => b.price && b.totalPages && b.status === "finished").map((b) => ({ b, cpp: b.price / b.totalPages })).sort((a, c) => a.cpp - c.cpp);
@@ -747,6 +748,85 @@ async function pagesYear(y) {
     ${pageLegend()}`, (el) => {
     $("pyPrev").onclick = () => pagesYear(y - 1); $("pyNext").onclick = () => pagesYear(y + 1);
     el.querySelectorAll("[data-month]").forEach((c) => c.onclick = () => pagesCalendar(c.dataset.month));
+  });
+}
+// ---------- spending calendar: tap "spent" in Insights ----------
+const kAmt = (n) => (n >= 1e5 ? (n / 1e5).toFixed(1).replace(/\.0$/, "") + "L" : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k" : String(Math.round(n)));
+function spendColor(sp, budget) {   // same scale as the spending heatmap
+  if (sp <= 0) return null;
+  if (budget && sp > budget) return { bg: RED, dark: false };
+  const op = !budget ? 0.5 : sp > budget * 0.66 ? 0.75 : sp > budget * 0.33 ? 0.5 : 0.28;
+  return { bg: `rgba(232,178,58,${op})`, dark: op >= 0.75 };
+}
+function spendCell(sp, budget, inner, extra = "", cls = "") {
+  const c = spendColor(sp, budget);
+  return `<div class="pcell${c ? "" : " none"}${cls ? " " + cls : ""}" ${extra} style="${c ? `background:${c.bg};color:${c.dark ? "#000" : "var(--ink)"}` : ""}">${inner}</div>`;
+}
+const spendLegend = () => `<div class="row small muted" style="gap:12px;flex-wrap:wrap;margin-top:12px">${[["#141414", "no spend"], ["rgba(232,178,58,.28)", "low"], ["rgba(232,178,58,.75)", "high"], [RED, "over budget"]].map(([c, l]) => `<span class="row" style="gap:5px"><i class="lg" style="background:${c}"></i>${l}</span>`).join("")}</div>`;
+async function spendCalendar(mk) {
+  const { expenses } = await monthData(mk), t = today(), budget = monthBudget(mk);
+  const by = {}; for (const e of expenses) (by[e.date] = by[e.date] || []).push(e);
+  const spOf = (ds) => sum(by[ds] || [], (e) => e.amount);
+  const n = daysInMonth(mk), first = (new Date(mk + "-01T00:00:00").getDay() + 6) % 7, days = monthDays(mk);
+  const total = sum(expenses, (e) => e.amount), noSpend = days.filter((ds) => !spOf(ds)).length;
+  const big = Object.keys(by).sort((a, b) => spOf(b) - spOf(a))[0];
+  // budget balance after each counted day, when the budget covers this month
+  const bal = {};
+  if (budgetDays(mk).length) { let run = await carryBefore(mk); for (const ds of budgetDays(mk)) { run += budget - spOf(ds); bal[ds] = run; } }
+  let cells = "";
+  for (let i = 0; i < first; i++) cells += `<div></div>`;
+  for (let d = 1; d <= n; d++) {
+    const ds = `${mk}-${pad(d)}`, sp = spOf(ds);
+    cells += ds > t ? `<div class="pcell future"><span class="pd">${d}</span></div>`
+      : spendCell(sp, budget, `<span class="pd">${d}</span><b>${sp ? kAmt(sp) : tracked(ds) ? "🧊" : ""}</b>`, `data-day="${ds}"${ds === t ? ' data-today="1"' : ""}`);
+  }
+  const dayInfo = (ds) => {
+    const es = (by[ds] || []).slice().sort((a, b) => (a.ts || 0) - (b.ts || 0)), sp = spOf(ds);
+    const vs = budget ? (sp > budget ? ` · <span style="color:${RED}">${money(sp - budget)} over the day's ${money(budget)}</span>` : ` · ${money(budget - sp)} under the day's ${money(budget)}`) : "";
+    return `<b>${fmtDate(ds, { weekday: "long", day: "numeric", month: "long" })}</b>
+      <div class="muted small" style="margin-top:2px">${ds > t ? "Still to come" : sp ? `Spent ${money(sp)}${vs}` : "No spending 🧊"}</div>
+      ${ds in bal ? `<div class="small" style="margin-top:4px">Budget balance after this day: <b style="color:${bal[ds] >= 0 ? GOLD : RED}">${money(bal[ds])}</b></div>` : ""}`
+      + es.map((e) => `<div class="row between small" style="margin-top:8px;gap:10px"><span class="grow">${catEmoji(e.category)} ${esc(e.note || e.category)} <span class="muted">${methodEmoji(e.method)}${e.mood === "regret" ? " 😩" : ""}</span></span><span>${money(e.amount)}</span></div>`).join("");
+  };
+  const startDay = mk === mkey(new Date()) ? t : big || `${mk}-01`;
+  openSheet(`<div class="row between" style="padding-right:44px"><button class="ghost sm" id="scPrev">‹</button><h3>${monthLabel(mk)}</h3><button class="ghost sm" id="scNext" ${mk >= mkey(new Date()) ? "disabled style=\"opacity:.3\"" : ""}>›</button></div>
+    <div class="grid3" style="margin-top:12px">
+      <div><div class="stat">${money(total)}</div><div class="muted small">spent</div></div>
+      <div><div class="stat">${noSpend}</div><div class="muted small">no-spend days</div></div>
+      <div><div class="stat">${big ? money(spOf(big)) : "—"}</div><div class="muted small">${big ? "biggest · " + fmtDate(big, { day: "numeric", month: "short" }) : "biggest day"}</div></div>
+    </div>
+    <div class="pcal" style="margin-top:14px">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<div class="pdow">${x}</div>`).join("")}${cells}</div>
+    ${spendLegend()}${budget ? `<div class="muted small" style="margin-top:6px">Colours compare each day with your ${money(budget)} daily budget. 🧊 = no spending.</div>` : ""}
+    <div class="card" id="scInfo" style="margin-top:12px">${dayInfo(startDay)}</div>`, (el) => {
+    $("scPrev").onclick = () => spendCalendar(shiftMonth(mk, -1));
+    if (mk < mkey(new Date())) $("scNext").onclick = () => spendCalendar(shiftMonth(mk, 1));
+    const pick = (cell) => { el.querySelectorAll(".pcell.sel").forEach((c) => c.classList.remove("sel")); cell.classList.add("sel"); $("scInfo").innerHTML = dayInfo(cell.dataset.day); };
+    el.querySelectorAll("[data-day]").forEach((c) => c.onclick = () => pick(c));
+    const st = el.querySelector(`[data-day="${startDay}"]`); if (st) st.classList.add("sel");
+  });
+}
+async function spendYear(y) {
+  const { expenses } = await rangeData(`${y}-01-01`, `${y}-12-31`), cur = mkey(new Date());
+  let cells = "";
+  for (let m = 1; m <= 12; m++) {
+    const mk = `${y}-${pad(m)}`, es = expenses.filter((e) => e.date.startsWith(mk)), sp = sum(es, (e) => e.amount);
+    const days = monthDays(mk), ns = days.filter((ds) => !es.some((e) => e.date === ds)).length;
+    cells += mk > cur ? `<div class="pcell future mcell"><span class="pd">${monthLabel(mk, { month: "short" })}</span></div>`
+      : spendCell(days.length ? sp / days.length : 0, monthBudget(mk), `<span class="pd">${monthLabel(mk, { month: "short" })}</span><b>${sp ? kAmt(sp) : ""}</b><span class="pd2">${days.length && ns ? ns + " no-spend" : ""}</span>`, `data-month="${mk}"`, "mcell");
+  }
+  const tot = sum(expenses, (e) => e.amount);
+  const months = [...new Set(expenses.map((e) => e.date.slice(0, 7)))];
+  openSheet(`<div class="row between" style="padding-right:44px"><button class="ghost sm" id="syPrev">‹</button><h3>${y}</h3><button class="ghost sm" id="syNext">›</button></div>
+    <div class="grid3" style="margin-top:12px">
+      <div><div class="stat">${money(tot)}</div><div class="muted small">spent</div></div>
+      <div><div class="stat">${months.length ? money(tot / months.length) : "—"}</div><div class="muted small">a month on average</div></div>
+      <div><div class="stat">${daysIn(`${y}-01-01`, `${y}-12-31`).filter((ds) => !expenses.some((e) => e.date === ds)).length}</div><div class="muted small">no-spend days</div></div>
+    </div>
+    <div class="pyear" style="margin-top:14px">${cells}</div>
+    <div class="muted small" style="margin-top:10px">Colour shows your average spend a day against your daily budget. Tap a month to see each day.</div>
+    ${spendLegend()}`, (el) => {
+    $("syPrev").onclick = () => spendYear(y - 1); $("syNext").onclick = () => spendYear(y + 1);
+    el.querySelectorAll("[data-month]").forEach((c) => c.onclick = () => spendCalendar(c.dataset.month));
   });
 }
 function heatmap(kind) {

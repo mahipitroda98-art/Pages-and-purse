@@ -605,7 +605,7 @@ async function renderInsights() {
   const daysRead = new Set(reads.map((r) => r.date)).size, pDaysRead = new Set(pd.reads.map((r) => r.date)).size;
   const pFinished = S.books.filter((b) => inRange(b.finishedAt, P.pFrom, P.pTo)).length;
   const noSpend = days.filter((ds) => spentOn(ds, expenses) === 0).length, pNoSpend = pDays.filter((ds) => spentOn(ds, pd.expenses) === 0).length;
-  const tile = (e, big, small, d = "") => `<div class="card" style="text-align:center"><div style="font-size:24px">${e}</div><div class="stat">${big}</div><div class="muted small">${small}</div>${d}</div>`;
+  const tile = (e, big, small, d = "", id = "") => `<div class="card${id ? " tap" : ""}" ${id ? `id="${id}"` : ""} style="text-align:center"><div style="font-size:24px">${e}</div><div class="stat">${big}</div><div class="muted small">${small}</div>${d}${id ? `<div class="tapHint">${P.noun === "year" ? "See each month" : "See each day"} ›</div>` : ""}</div>`;
 
   // summary: budget balance at the end of the period, pages against goal, one-line verdict
   const nowMk = mkey(new Date()), lastMk = P.lastMonth < nowMk ? P.lastMonth : nowMk;
@@ -631,7 +631,7 @@ async function renderInsights() {
     </div></div>`;
 
   $("recap").innerHTML = `${sumCard}${chart}<div class="grid2">
-      ${tile("📖", pages.toLocaleString("en-IN"), "pages read", delta(pages, sum(pd.reads, (x) => x.pages), true))}${tile("📅", `${daysRead}/${days.length || P.total}`, "days you read", delta(daysRead, pDaysRead, true))}
+      ${tile("📖", pages.toLocaleString("en-IN"), "pages read", delta(pages, sum(pd.reads, (x) => x.pages), true), "tPages")}${tile("📅", `${daysRead}/${days.length || P.total}`, "days you read", delta(daysRead, pDaysRead, true))}
       ${tile("📚", finished.length, finished.length === 1 ? "book finished" : "books finished", delta(finished.length, pFinished, true))}${tile("⏱️", mins >= 60 ? Math.round(mins / 6) / 10 + "h" : mins + "m", "time reading", delta(mins, sum(pd.reads, (x) => x.minutes), true))}
       ${tile("💸", money(spent), "spent", delta(spent, pSpent, false))}${tile("💰", r != null ? r + "%" : "—", "savings rate", delta(r, rate(pInc, pSpent), true, true))}
       ${tile("😩", money(regret), "regret spending", delta(regret, sum(pd.expenses.filter((e) => e.mood === "regret"), (e) => e.amount), false))}${tile("🧊", noSpend, "no-spend days", delta(noSpend, pNoSpend, true))}
@@ -639,6 +639,7 @@ async function renderInsights() {
     ${topBook ? `<div class="card"><div class="muted small">Book of the ${P.noun}</div><h3>${esc(topBook[0])}</h3><div class="muted small">${topBook[1].toLocaleString("en-IN")} pages</div></div>` : ""}
     ${top ? `<div class="card"><div class="muted small">Biggest spending category</div><h3>${catEmoji(top[0])} ${esc(top[0])}</h3><div class="muted small">${money(top[1])} · ${Math.round((top[1] / spent) * 100)}% of the ${P.noun}</div></div>` : ""}`;
   wireBudgetChart();
+  $("tPages").onclick = () => (P.noun === "year" ? pagesYear(S.insYear) : pagesCalendar(P.key));
   $("journalList").innerHTML = journal.length ? [...journal].sort((a, b) => b.date.localeCompare(a.date)).map((j) => `<div class="insight"><div class="muted small">${fmtDate(j.date)}</div><div class="quote" style="font-size:16px">${esc(j.text)}</div></div>`).join("") : `<div class="empty">No lines yet this ${P.noun}.</div>`;
   $("moodCard").innerHTML = moodInsights();
   const priced = S.books.filter((b) => b.price && b.totalPages && b.status === "finished").map((b) => ({ b, cpp: b.price / b.totalPages })).sort((a, c) => a.cpp - c.cpp);
@@ -682,6 +683,72 @@ function moodInsights() {
   return out.map((s) => `<div class="insight">${s}</div>`).join("");
 }
 
+// ---------- pages calendar: tap "pages read" in Insights ----------
+const pageLevel = (p, goal) => (p <= 0 ? 0 : p >= goal * 1.5 ? 1 : p >= goal ? 0.75 : p >= goal / 2 ? 0.5 : 0.28);
+function pageCell(op, inner, extra = "", cls = "") {   // gold cell whose strength follows the reading goal
+  const dark = op >= 0.75;
+  return `<div class="pcell${op ? "" : " none"}${cls ? " " + cls : ""}" ${extra} style="${op ? `background:rgba(232,178,58,${op});color:${dark ? "#000" : "var(--ink)"}` : ""}">${inner}</div>`;
+}
+const pageLegend = () => `<div class="row small muted" style="gap:12px;flex-wrap:wrap;margin-top:12px">${[[0, "none"], [0.28, "some"], [0.75, "goal"], [1, "1.5× goal"]].map(([o, l]) => `<span class="row" style="gap:5px"><i class="lg" style="background:${o ? `rgba(232,178,58,${o})` : "#141414"}"></i>${l}</span>`).join("")}</div>`;
+async function pagesCalendar(mk) {
+  const { reads } = await monthData(mk), goal = Number(S.settings.pageGoal) || 20, t = today();
+  const by = {}; for (const r of reads) if (r.pages > 0) (by[r.date] = by[r.date] || []).push(r);
+  const pagesOf = (ds) => sum(by[ds] || [], (r) => r.pages);
+  const n = daysInMonth(mk), first = (new Date(mk + "-01T00:00:00").getDay() + 6) % 7;   // Monday = 0
+  const total = sum(reads, (r) => r.pages), daysRead = Object.keys(by).length;
+  const best = Object.keys(by).sort((a, b) => pagesOf(b) - pagesOf(a))[0];
+  let cells = "";
+  for (let i = 0; i < first; i++) cells += `<div></div>`;
+  for (let d = 1; d <= n; d++) {
+    const ds = `${mk}-${pad(d)}`, pg = pagesOf(ds), future = ds > t;
+    cells += future ? `<div class="pcell future"><span class="pd">${d}</span></div>`
+      : pageCell(pageLevel(pg, goal), `<span class="pd">${d}</span><b>${pg || ""}</b>`, `data-day="${ds}"${ds === t ? ' data-today="1"' : ""}`);
+  }
+  const dayInfo = (ds) => {
+    const rs = by[ds] || [];
+    return `<b>${fmtDate(ds, { weekday: "long", day: "numeric", month: "long" })}</b><div class="muted small" style="margin-top:2px">${rs.length
+      ? `${pagesOf(ds)} pages${pagesOf(ds) >= goal ? " · goal reached 🏆" : ` · ${goal - pagesOf(ds)} short of your goal`}` : ds > t ? "Still to come" : "No reading logged"}</div>`
+      + rs.map((r) => `<div class="row between small" style="margin-top:8px"><span>📖 ${esc(r.bookTitle || "")}</span><span>${r.pages} p${r.minutes ? ` · ${r.minutes} min` : ""}</span></div>`).join("");
+  };
+  openSheet(`<div class="row between" style="padding-right:44px"><button class="ghost sm" id="pcPrev">‹</button><h3>${monthLabel(mk)}</h3><button class="ghost sm" id="pcNext" ${mk >= mkey(new Date()) ? "disabled style=\"opacity:.3\"" : ""}>›</button></div>
+    <div class="grid3" style="margin-top:12px">
+      <div><div class="stat">${total.toLocaleString("en-IN")}</div><div class="muted small">pages</div></div>
+      <div><div class="stat">${daysRead}</div><div class="muted small">days read</div></div>
+      <div><div class="stat">${best ? pagesOf(best) : "—"}</div><div class="muted small">${best ? "best · " + fmtDate(best, { day: "numeric", month: "short" }) : "best day"}</div></div>
+    </div>
+    <div class="pcal" style="margin-top:14px">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<div class="pdow">${x}</div>`).join("")}${cells}</div>
+    ${pageLegend()}
+    <div class="card" id="pcInfo" style="margin-top:12px">${dayInfo(mk === mkey(new Date()) ? t : best || `${mk}-01`)}</div>`, (el) => {
+    $("pcPrev").onclick = () => pagesCalendar(shiftMonth(mk, -1));
+    if (mk < mkey(new Date())) $("pcNext").onclick = () => pagesCalendar(shiftMonth(mk, 1));
+    const pick = (cell) => { el.querySelectorAll(".pcell.sel").forEach((c) => c.classList.remove("sel")); cell.classList.add("sel"); $("pcInfo").innerHTML = dayInfo(cell.dataset.day); };
+    el.querySelectorAll("[data-day]").forEach((c) => c.onclick = () => pick(c));
+    const start = el.querySelector(`[data-day="${mk === mkey(new Date()) ? t : best || ""}"]`); if (start) start.classList.add("sel");
+  });
+}
+async function pagesYear(y) {
+  const { reads } = await rangeData(`${y}-01-01`, `${y}-12-31`), goal = Number(S.settings.pageGoal) || 20;
+  const cur = mkey(new Date());
+  let cells = "";
+  for (let m = 1; m <= 12; m++) {
+    const mk = `${y}-${pad(m)}`, rs = reads.filter((r) => r.date.startsWith(mk)), pg = sum(rs, (r) => r.pages);
+    const days = monthDays(mk).length || daysInMonth(mk), dr = new Set(rs.filter((r) => r.pages > 0).map((r) => r.date)).size;
+    cells += mk > cur ? `<div class="pcell future mcell"><span class="pd">${monthLabel(mk, { month: "short" })}</span></div>`
+      : pageCell(pageLevel(pg / days, goal), `<span class="pd">${monthLabel(mk, { month: "short" })}</span><b>${pg ? pg.toLocaleString("en-IN") : ""}</b><span class="pd2">${dr ? dr + " days" : ""}</span>`, `data-month="${mk}"`, "mcell");
+  }
+  openSheet(`<div class="row between" style="padding-right:44px"><button class="ghost sm" id="pyPrev">‹</button><h3>${y}</h3><button class="ghost sm" id="pyNext">›</button></div>
+    <div class="grid3" style="margin-top:12px">
+      <div><div class="stat">${sum(reads, (r) => r.pages).toLocaleString("en-IN")}</div><div class="muted small">pages</div></div>
+      <div><div class="stat">${new Set(reads.filter((r) => r.pages > 0).map((r) => r.date)).size}</div><div class="muted small">days read</div></div>
+      <div><div class="stat">${S.books.filter((b) => (b.finishedAt || "").startsWith(String(y))).length}</div><div class="muted small">books finished</div></div>
+    </div>
+    <div class="pyear" style="margin-top:14px">${cells}</div>
+    <div class="muted small" style="margin-top:10px">Colour shows your average pages a day against your goal. Tap a month to see each day.</div>
+    ${pageLegend()}`, (el) => {
+    $("pyPrev").onclick = () => pagesYear(y - 1); $("pyNext").onclick = () => pagesYear(y + 1);
+    el.querySelectorAll("[data-month]").forEach((c) => c.onclick = () => pagesCalendar(c.dataset.month));
+  });
+}
 function heatmap(kind) {
   const weeks = 26, t = today(), tDow = (new Date().getDay() + 6) % 7;   // Monday = 0
   const start = addDays(t, -(weeks - 1) * 7 - tDow);

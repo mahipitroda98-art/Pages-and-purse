@@ -537,14 +537,24 @@ async function renderMoney() {
   const split = (arr) => [f === "cash" ? 0 : sum(arr.filter((e) => !isCash(e.method)), (e) => e.amount), f === "online" ? 0 : sum(arr.filter((e) => isCash(e.method)), (e) => e.amount)];
   const key = (c, l) => `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><i style="width:10px;height:10px;border-radius:2px;background:${c};display:inline-block"></i>${l}</span>`;
   const legend = (f !== "cash" ? key(GOLD, "online") : "") + (f !== "online" ? key(GOLD2, "cash") : "");
-  const dm = daysInMonth(mk);
-  $("mChartMonth").innerHTML = stackChart(Array.from({ length: dm }, (_, i) => { const ds = `${mk}-${pad(i + 1)}`; return { label: String(i + 1), vals: split(allEx.filter((e) => e.date === ds)) }; }),
-    [GOLD, GOLD2], short, legend, { every: 5, budget: Number(S.settings.dailyBudget) || 0 });
+  // spending calendar: each day's spending, coloured against the daily budget (follows the All / Online / Cash filter)
+  $("mCalTitle").textContent = f === "all" ? "Spending calendar" : f === "cash" ? "Cash spending calendar" : "Online spending calendar";
+  const bal = f === "all" ? await budgetBalances(mk, allEx) : {}; if (mk !== S.viewMonth) return;
+  const cal = spendCalBody(mk, expenses, monthBudget(mk), bal);
+  $("mChartMonth").innerHTML = cal.html; cal.wire($("mChartMonth"));
+  // biggest expenses this month
+  const topEx = expenses.slice().sort((a, b) => b.amount - a.amount).slice(0, 5);
+  $("mTop").innerHTML = topEx.length ? topEx.map((e) => itemHTML({ ...e, kind: "exp" })).join("") + `<div class="muted small" style="padding-top:8px">${spent ? `These ${topEx.length} make up ${Math.round((sum(topEx, (e) => e.amount) / spent) * 100)}% of the month's spending.` : ""}</div>`
+    : `<div class="empty">No spending here this month.</div>`;
+  bindItems($("mTop"));
+  // month by month, once there are 3 months to compare; one huge month can't flatten the rest
   const y = mk.slice(0, 4);
   $("mYearTitle").textContent = `${y}, month by month`;
   const yd = await rangeData(`${y}-01-01`, `${y}-12-31`); if (mk !== S.viewMonth) return;
-  const yEx = yd.expenses;
-  $("mChartYear").innerHTML = stackChart(Array.from({ length: 12 }, (_, i) => ({ label: "JFMAMJJASOND"[i], vals: split(yEx.filter((e) => e.date.startsWith(`${y}-${pad(i + 1)}`))) })), [GOLD, GOLD2], short, legend, { totals: true })
+  const yEx = yd.expenses, mTotals = Array.from({ length: 12 }, (_, i) => sum(yEx.filter((e) => fx(e) && e.date.startsWith(`${y}-${pad(i + 1)}`)), (e) => e.amount));
+  const used = mTotals.filter(Boolean).sort((a, b) => a - b), showYear = used.length >= 3;
+  $("mYearTitle").style.display = $("mChartYear").style.display = showYear ? "" : "none";
+  if (showYear) $("mChartYear").innerHTML = stackChart(Array.from({ length: 12 }, (_, i) => ({ label: "JFMAMJJASOND"[i], vals: split(yEx.filter((e) => e.date.startsWith(`${y}-${pad(i + 1)}`))) })), [GOLD, GOLD2], short, legend, { totals: true, cap: used[Math.floor(used.length / 2)] * 2.5 })
     + `<div class="muted small" style="margin-top:4px">${y} total: ${money(sum(yEx.filter(fx), (e) => e.amount))}${f === "all" ? ` · income ${money(sum(yd.income, (e) => e.amount))}` : ""}</div>`;
   const breakdown = (obj, emojiOf) => { const e = Object.entries(obj).sort((a, b) => b[1] - a[1]); return e.length ? e.map(([k, v]) => `<div style="margin-bottom:10px"><div class="row between small"><span>${emojiOf(k)} ${esc(k)}</span><span>${money(v)} · ${Math.round((v / spent) * 100)}%</span></div><div class="bar"><div style="width:${(v / e[0][1]) * 100}%"></div></div></div>`).join("") : `<div class="empty">No expenses here.</div>`; };
   $("mCats").innerHTML = breakdown(groupSum(expenses, "category", (e) => e.amount), catEmoji);
@@ -763,16 +773,10 @@ function spendCell(sp, budget, inner, extra = "", cls = "") {
   return `<div class="pcell${c ? "" : " none"}${cls ? " " + cls : ""}" ${extra} style="${c ? `background:${c.bg};color:${c.dark ? "#000" : "var(--ink)"}` : ""}">${inner}</div>`;
 }
 const spendLegend = () => `<div class="row small muted" style="gap:12px;flex-wrap:wrap;margin-top:12px">${[["#141414", "no spend"], ["rgba(232,178,58,.28)", "low"], ["rgba(232,178,58,.75)", "high"], [RED, "over budget"]].map(([c, l]) => `<span class="row" style="gap:5px"><i class="lg" style="background:${c}"></i>${l}</span>`).join("")}</div>`;
-async function spendCalendar(mk) {
-  const { expenses } = await monthData(mk), t = today(), budget = monthBudget(mk);
-  const by = {}; for (const e of expenses) (by[e.date] = by[e.date] || []).push(e);
+function spendCalBody(mk, expenses, budget, bal = {}) {   // calendar grid + a day panel; used in Insights and on the Money tab
+  const t = today(), by = {}; for (const e of expenses) (by[e.date] = by[e.date] || []).push(e);
   const spOf = (ds) => sum(by[ds] || [], (e) => e.amount);
-  const n = daysInMonth(mk), first = (new Date(mk + "-01T00:00:00").getDay() + 6) % 7, days = monthDays(mk);
-  const total = sum(expenses, (e) => e.amount), noSpend = days.filter((ds) => !spOf(ds)).length;
-  const big = Object.keys(by).sort((a, b) => spOf(b) - spOf(a))[0];
-  // budget balance after each counted day, when the budget covers this month
-  const bal = {};
-  if (budgetDays(mk).length) { let run = await carryBefore(mk); for (const ds of budgetDays(mk)) { run += budget - spOf(ds); bal[ds] = run; } }
+  const n = daysInMonth(mk), first = (new Date(mk + "-01T00:00:00").getDay() + 6) % 7;
   let cells = "";
   for (let i = 0; i < first; i++) cells += `<div></div>`;
   for (let d = 1; d <= n; d++) {
@@ -780,6 +784,7 @@ async function spendCalendar(mk) {
     cells += ds > t ? `<div class="pcell future"><span class="pd">${d}</span></div>`
       : spendCell(sp, budget, `<span class="pd">${d}</span><b>${sp ? kAmt(sp) : tracked(ds) ? "🧊" : ""}</b>`, `data-day="${ds}"${ds === t ? ' data-today="1"' : ""}`);
   }
+  const big = Object.keys(by).sort((a, b) => spOf(b) - spOf(a))[0];
   const dayInfo = (ds) => {
     const es = (by[ds] || []).slice().sort((a, b) => (a.ts || 0) - (b.ts || 0)), sp = spOf(ds);
     const vs = budget ? (sp > budget ? ` · <span style="color:${RED}">${money(sp - budget)} over the day's ${money(budget)}</span>` : ` · ${money(budget - sp)} under the day's ${money(budget)}`) : "";
@@ -789,20 +794,35 @@ async function spendCalendar(mk) {
       + es.map((e) => `<div class="row between small" style="margin-top:8px;gap:10px"><span class="grow">${catEmoji(e.category)} ${esc(e.note || e.category)} <span class="muted">${methodEmoji(e.method)}${e.mood === "regret" ? " 😩" : ""}</span></span><span>${money(e.amount)}</span></div>`).join("");
   };
   const startDay = mk === mkey(new Date()) ? t : big || `${mk}-01`;
+  const html = `<div class="pcal">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<div class="pdow">${x}</div>`).join("")}${cells}</div>
+    ${spendLegend()}${budget ? `<div class="muted small" style="margin-top:6px">Colours compare each day with your ${money(budget)} daily budget. 🧊 = no spending.</div>` : ""}
+    <div class="card dayInfo" style="margin-top:12px;background:#0a0a0a">${dayInfo(startDay)}</div>`;
+  const wire = (el) => {
+    const info = el.querySelector(".dayInfo");
+    const pick = (cell) => { el.querySelectorAll(".pcell.sel").forEach((c) => c.classList.remove("sel")); cell.classList.add("sel"); info.innerHTML = dayInfo(cell.dataset.day); };
+    el.querySelectorAll("[data-day]").forEach((c) => c.onclick = () => pick(c));
+    const st = el.querySelector(`[data-day="${startDay}"]`); if (st) st.classList.add("sel");
+  };
+  return { html, wire, spOf, big };
+}
+async function budgetBalances(mk, expenses) {   // budget balance after each counted day of mk
+  const bal = {}, budget = monthBudget(mk);
+  if (budgetDays(mk).length) { let run = await carryBefore(mk); for (const ds of budgetDays(mk)) { run += budget - spentOn(ds, expenses); bal[ds] = run; } }
+  return bal;
+}
+async function spendCalendar(mk) {
+  const { expenses } = await monthData(mk), budget = monthBudget(mk);
+  const cal = spendCalBody(mk, expenses, budget, await budgetBalances(mk, expenses));
+  const total = sum(expenses, (e) => e.amount), noSpend = monthDays(mk).filter((ds) => !cal.spOf(ds)).length;
   openSheet(`<div class="row between" style="padding-right:44px"><button class="ghost sm" id="scPrev">‹</button><h3>${monthLabel(mk)}</h3><button class="ghost sm" id="scNext" ${mk >= mkey(new Date()) ? "disabled style=\"opacity:.3\"" : ""}>›</button></div>
     <div class="grid3" style="margin-top:12px">
       <div><div class="stat">${money(total)}</div><div class="muted small">spent</div></div>
       <div><div class="stat">${noSpend}</div><div class="muted small">no-spend days</div></div>
-      <div><div class="stat">${big ? money(spOf(big)) : "—"}</div><div class="muted small">${big ? "biggest · " + fmtDate(big, { day: "numeric", month: "short" }) : "biggest day"}</div></div>
-    </div>
-    <div class="pcal" style="margin-top:14px">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<div class="pdow">${x}</div>`).join("")}${cells}</div>
-    ${spendLegend()}${budget ? `<div class="muted small" style="margin-top:6px">Colours compare each day with your ${money(budget)} daily budget. 🧊 = no spending.</div>` : ""}
-    <div class="card" id="scInfo" style="margin-top:12px">${dayInfo(startDay)}</div>`, (el) => {
+      <div><div class="stat">${cal.big ? money(cal.spOf(cal.big)) : "—"}</div><div class="muted small">${cal.big ? "biggest · " + fmtDate(cal.big, { day: "numeric", month: "short" }) : "biggest day"}</div></div>
+    </div><div style="margin-top:14px">${cal.html}</div>`, (el) => {
     $("scPrev").onclick = () => spendCalendar(shiftMonth(mk, -1));
     if (mk < mkey(new Date())) $("scNext").onclick = () => spendCalendar(shiftMonth(mk, 1));
-    const pick = (cell) => { el.querySelectorAll(".pcell.sel").forEach((c) => c.classList.remove("sel")); cell.classList.add("sel"); $("scInfo").innerHTML = dayInfo(cell.dataset.day); };
-    el.querySelectorAll("[data-day]").forEach((c) => c.onclick = () => pick(c));
-    const st = el.querySelector(`[data-day="${startDay}"]`); if (st) st.classList.add("sel");
+    cal.wire(el);
   });
 }
 async function spendYear(y) {
@@ -1571,13 +1591,15 @@ function renderSmsSetup() {
 function stackChart(groups, colors, fmt, legend, o = {}) {
   const W = 340, H = 160, top = 16, bottom = 22, n = groups.length;
   const totals = groups.map((g) => g.vals.reduce((a, b) => a + b, 0));
-  const max = Math.max(1, o.budget || 0, ...totals), gw = (W - 6) / n, bw = Math.max(3, Math.min(22, gw * 0.7));
+  const max = o.cap ? Math.max(1, o.budget || 0, Math.min(o.cap, Math.max(...totals))) : Math.max(1, o.budget || 0, ...totals), gw = (W - 6) / n, bw = Math.max(3, Math.min(22, gw * 0.7));
   const sy = (v) => (v / max) * (H - top - bottom);
   let s = "";
   if (o.budget) { const y = H - bottom - sy(o.budget); s += `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="${RED}" stroke-dasharray="3 3" stroke-opacity=".7"/><text x="${W}" y="${y - 3}" font-size="9" fill="${RED}" text-anchor="end">daily budget</text>`; }
   groups.forEach((g, i) => {
     let y = H - bottom; const x = 3 + i * gw + (gw - bw) / 2;
-    g.vals.forEach((v, j) => { if (!v) return; const h = Math.max(1.5, sy(v)); y -= h; s += `<rect x="${x}" y="${y}" width="${bw}" height="${h}" rx="${bw > 6 ? 2 : 1}" fill="${colors[j]}"><title>${g.label}: ${fmt(v)}</title></rect>`; });
+    const k = totals[i] > max ? max / totals[i] : 1;   // a bar taller than the cap is squeezed to the top and marked
+    g.vals.forEach((v, j) => { if (!v) return; const h = Math.max(1.5, sy(v * k)); y -= h; s += `<rect x="${x}" y="${y}" width="${bw}" height="${h}" rx="${bw > 6 ? 2 : 1}" fill="${colors[j]}"><title>${g.label}: ${fmt(v)}</title></rect>`; });
+    if (k < 1) s += `<line x1="${x - 2}" x2="${x + bw + 2}" y1="${y + 10}" y2="${y + 6}" stroke="#0f0f0f" stroke-width="3"/>`;
     if (o.totals && totals[i]) s += `<text x="${x + bw / 2}" y="${y - 3}" font-size="8.5" fill="#8c877c" text-anchor="middle">${fmt(totals[i])}</text>`;
     if (!o.every || i === 0 || (i + 1) % o.every === 0) s += `<text x="${x + bw / 2}" y="${H - 7}" font-size="9.5" fill="#8c877c" text-anchor="middle">${g.label}</text>`;
   });

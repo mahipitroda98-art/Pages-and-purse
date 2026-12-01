@@ -198,6 +198,9 @@ const monthData = (mk) => rangeData(mk + "-01", mk + "-31");
 
 // ---------- calculations ----------
 const spentOn = (ds, ex = S.expenses) => sum(ex.filter((e) => e.date === ds), (e) => e.amount);
+// online expenses you mark "outside budget" (rent, a phone, a gift…) still count as spending, but not against the daily budget
+const inBudget = (e) => !(e.outsideBudget && !isCash(e.method));
+const budgetSpentOn = (ds, ex = S.expenses) => sum(ex.filter((e) => e.date === ds && inBudget(e)), (e) => e.amount);
 const pagesOn = (ds, rd = S.reads) => sum(rd.filter((r) => r.date === ds), (r) => r.pages);
 const tracked = (ds) => !S.settings.startDate || ds >= S.settings.startDate;
 
@@ -238,7 +241,7 @@ async function carryBefore(mk) {   // budget balance handed into mk by the month
 }
 function monthCarry(mk, ex = S.expenses) {   // budget for the counted days of mk, minus what was spent on them
   const b = monthBudget(mk), days = budgetDays(mk);
-  return b * days.length - sum(days, (ds) => spentOn(ds, ex));
+  return b * days.length - sum(days, (ds) => budgetSpentOn(ds, ex));
 }
 function carryIn() {   // what earlier months hand over to this one
   const from = budgetStart().slice(0, 7), cur = mkey(new Date());
@@ -284,7 +287,7 @@ function logReading(b, page, minutes, date, note) {
   return true;
 }
 function addExpense(x, id) {
-  const extra = {}; if ("goalId" in x) extra.goalId = x.goalId || null; if (x.smsAt) Object.assign(extra, { smsAt: x.smsAt, smsLinked: true });
+  const extra = {}; if ("goalId" in x) extra.goalId = x.goalId || null; if ("outsideBudget" in x) extra.outsideBudget = !!x.outsideBudget && !isCash(x.method); if (x.smsAt) Object.assign(extra, { smsAt: x.smsAt, smsLinked: true });
   return save("expenses", { amount: x.amount, category: x.category, note: x.note || "", mood: x.mood || "happy", method: x.method || S.settings.method || "UPI", date: x.date || today(), ts: x.ts || Date.now(), ...extra }, id);
 }
 
@@ -393,13 +396,13 @@ function renderToday() {
   const goal = Number(S.settings.pageGoal) || 1, pages = pagesOn(t);
   // daily budget carries over: each counted day adds the budget, spending on those days is taken off, and the
   // balance rolls into the next month
-  const budget = Number(S.settings.dailyBudget) || 0, spent = spentOn(t);
+  const budget = Number(S.settings.dailyBudget) || 0, spent = budgetSpentOn(t), outside = spentOn(t) - spent;
   const carry = carryIn(), left = carry + monthCarry(mkey(now));
   $("ringRead").innerHTML = ringSVG(pages / goal, GOLD, pages >= goal ? "🏆" : "📖");
   $("readBig").textContent = `${pages}/${goal}`;
   $("ringMoney").innerHTML = ringSVG(budget ? Math.max(0, Math.min(1, left / budget)) : 0, left >= 0 ? GOLD2 : RED, left >= 0 ? "💰" : "⚠️");
   $("moneyBig").textContent = money(left);
-  $("moneySub").textContent = `${left >= 0 ? "left to spend" : "over budget"} · ${money(spent)} spent today${carry ? ` · ${carry > 0 ? "+" : ""}${money(carry)} from last month` : ""}`;
+  $("moneySub").textContent = `${left >= 0 ? "left to spend" : "over budget"} · ${money(spent)} spent today${outside ? ` (+${money(outside)} outside budget)` : ""}${carry ? ` · ${carry > 0 ? "+" : ""}${money(carry)} from last month` : ""}`;
   $("stRead").textContent = readStreak();
   $("stSpend").textContent = noSpendStreak();
 
@@ -447,7 +450,7 @@ function itemHTML(x) {
   if (x.kind === "read") return `<div class="item" data-kind="read" data-id="${x.id}"><div class="emoji">📖</div><div class="grow"><div>${esc(x.bookTitle)}</div><div class="muted small">${x.minutes ? x.minutes + " min · " : ""}${fmtDate(x.date)}</div></div><div class="amt">+${x.pages} p</div></div>`;
   if (x.kind === "inc") return `<div class="item" data-kind="inc" data-id="${x.id}"><div class="emoji">${(SOURCES.find((s) => s[0] === x.source) || [, "💰"])[1]}</div><div class="grow"><div>${esc(x.note || x.source)}</div><div class="muted small">${esc(x.source)} · ${fmtDate(x.date)}</div></div><div class="amt plus">+${money(x.amount)}</div></div>`;
   const mood = (MOODS.find((m) => m[0] === x.mood) || [, ""])[1];
-  return `<div class="item" data-kind="exp" data-id="${x.id}"><div class="emoji">${catEmoji(x.category)}</div><div class="grow"><div>${esc(x.note || x.category)} ${mood === "😊" ? "" : mood}</div><div class="muted small">${esc(x.category)} · ${methodEmoji(x.method)} ${esc(x.method || "")} · ${fmtDate(x.date)}</div></div><div class="amt">${money(x.amount)}</div></div>`;
+  return `<div class="item" data-kind="exp" data-id="${x.id}"><div class="emoji">${catEmoji(x.category)}</div><div class="grow"><div>${esc(x.note || x.category)} ${mood === "😊" ? "" : mood}</div><div class="muted small">${esc(x.category)} · ${methodEmoji(x.method)} ${esc(x.method || "")} · ${fmtDate(x.date)}${inBudget(x) ? "" : ` · <span class="tag">outside budget</span>`}</div></div><div class="amt">${money(x.amount)}</div></div>`;
 }
 function findEntry(kind, id) {
   const pool = (k) => [...S[k], ...Object.values(S.monthCache).flatMap((m) => m[k] || [])];
@@ -653,7 +656,7 @@ async function renderInsights() {
   if (tracked) {
     const start = await carryBefore(firstMk); if (stale()) return;
     let run = start; const pts = [];
-    for (let m = firstMk; m <= lastMk; m = shiftMonth(m, 1)) for (const ds of budgetDays(m)) { const sp = spentOn(ds, expenses); run += monthBudget(m) - sp; pts.push({ ds, v: run, sp }); }
+    for (let m = firstMk; m <= lastMk; m = shiftMonth(m, 1)) for (const ds of budgetDays(m)) { const sp = budgetSpentOn(ds, expenses); run += monthBudget(m) - sp; pts.push({ ds, v: run, sp }); }
     bal = run; chart = budgetChart(pts, P);
   }
   const goalPages = (Number(S.settings.pageGoal) || 20) * (days.length || P.total), rp = pages / goalPages;
@@ -803,27 +806,27 @@ function spendCell(sp, budget, inner, extra = "", cls = "") {
 const spendLegend = () => `<div class="row small muted" style="gap:12px;flex-wrap:wrap;margin-top:12px">${[["#141414", "no spend"], ["rgba(232,178,58,.28)", "low"], ["rgba(232,178,58,.75)", "high"], [RED, "over budget"]].map(([c, l]) => `<span class="row" style="gap:5px"><i class="lg" style="background:${c}"></i>${l}</span>`).join("")}</div>`;
 function spendCalBody(mk, expenses, budget, bal = {}) {   // calendar grid + a day panel; used in Insights and on the Money tab
   const t = today(), by = {}; for (const e of expenses) (by[e.date] = by[e.date] || []).push(e);
-  const spOf = (ds) => sum(by[ds] || [], (e) => e.amount);
+  const spOf = (ds) => sum(by[ds] || [], (e) => e.amount), inOf = (ds) => sum((by[ds] || []).filter(inBudget), (e) => e.amount);
   const n = daysInMonth(mk), first = (new Date(mk + "-01T00:00:00").getDay() + 6) % 7;
   let cells = "";
   for (let i = 0; i < first; i++) cells += `<div></div>`;
   for (let d = 1; d <= n; d++) {
     const ds = `${mk}-${pad(d)}`, sp = spOf(ds);
     cells += ds > t ? `<div class="pcell future"><span class="pd">${d}</span></div>`
-      : spendCell(sp, budget, `<span class="pd">${d}</span><b>${sp ? kAmt(sp) : tracked(ds) ? "🧊" : ""}</b>`, `data-day="${ds}"${ds === t ? ' data-today="1"' : ""}`);
+      : spendCell(inOf(ds), budget, `<span class="pd">${d}</span><b>${sp ? kAmt(sp) : tracked(ds) ? "🧊" : ""}</b>${sp > inOf(ds) ? `<span class="obDot" title="has spending outside budget"></span>` : ""}`, `data-day="${ds}"${ds === t ? ' data-today="1"' : ""}`);
   }
   const big = Object.keys(by).sort((a, b) => spOf(b) - spOf(a))[0];
   const dayInfo = (ds) => {
-    const es = (by[ds] || []).slice().sort((a, b) => (a.ts || 0) - (b.ts || 0)), sp = spOf(ds);
+    const es = (by[ds] || []).slice().sort((a, b) => (a.ts || 0) - (b.ts || 0)), sp = inOf(ds), out = spOf(ds) - sp;
     const vs = budget ? (sp > budget ? ` · <span style="color:${RED}">${money(sp - budget)} over the day's ${money(budget)}</span>` : ` · ${money(budget - sp)} under the day's ${money(budget)}`) : "";
     return `<b>${fmtDate(ds, { weekday: "long", day: "numeric", month: "long" })}</b>
-      <div class="muted small" style="margin-top:2px">${ds > t ? "Still to come" : sp ? `Spent ${money(sp)}${vs}` : "No spending 🧊"}</div>
+      <div class="muted small" style="margin-top:2px">${ds > t ? "Still to come" : sp || out ? `Spent ${money(sp)}${vs}${out ? ` · plus ${money(out)} outside budget` : ""}` : "No spending 🧊"}</div>
       ${ds in bal ? `<div class="small" style="margin-top:4px">Budget balance after this day: <b style="color:${bal[ds] >= 0 ? GOLD : RED}">${money(bal[ds])}</b></div>` : ""}`
-      + es.map((e) => `<div class="row between small" style="margin-top:8px;gap:10px"><span class="grow">${catEmoji(e.category)} ${esc(e.note || e.category)} <span class="muted">${methodEmoji(e.method)}${e.mood === "regret" ? " 😩" : ""}</span></span><span>${money(e.amount)}</span></div>`).join("");
+      + es.map((e) => `<div class="row between small" style="margin-top:8px;gap:10px"><span class="grow">${catEmoji(e.category)} ${esc(e.note || e.category)} <span class="muted">${methodEmoji(e.method)}${e.mood === "regret" ? " 😩" : ""}</span>${inBudget(e) ? "" : ` <span class="tag">outside budget</span>`}</span><span>${money(e.amount)}</span></div>`).join("");
   };
   const startDay = mk === mkey(new Date()) ? t : big || `${mk}-01`;
   const html = `<div class="pcal">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<div class="pdow">${x}</div>`).join("")}${cells}</div>
-    ${spendLegend()}${budget ? `<div class="muted small" style="margin-top:6px">Colours compare each day with your ${money(budget)} daily budget. 🧊 = no spending.</div>` : ""}
+    ${spendLegend()}${budget ? `<div class="muted small" style="margin-top:6px">Colours compare each day with your ${money(budget)} daily budget. 🧊 = no spending. <span class="obDot" style="position:static;display:inline-block"></span> = has spending outside budget.</div>` : ""}
     <div class="card dayInfo" style="margin-top:12px;background:#0a0a0a">${dayInfo(startDay)}</div>`;
   const wire = (el) => {
     const info = el.querySelector(".dayInfo");
@@ -835,7 +838,7 @@ function spendCalBody(mk, expenses, budget, bal = {}) {   // calendar grid + a d
 }
 async function budgetBalances(mk, expenses) {   // budget balance after each counted day of mk
   const bal = {}, budget = monthBudget(mk);
-  if (budgetDays(mk).length) { let run = await carryBefore(mk); for (const ds of budgetDays(mk)) { run += budget - spentOn(ds, expenses); bal[ds] = run; } }
+  if (budgetDays(mk).length) { let run = await carryBefore(mk); for (const ds of budgetDays(mk)) { run += budget - budgetSpentOn(ds, expenses); bal[ds] = run; } }
   return bal;
 }
 async function spendCalendar(mk) {
@@ -860,7 +863,7 @@ async function spendYear(y) {
     const mk = `${y}-${pad(m)}`, es = expenses.filter((e) => e.date.startsWith(mk)), sp = sum(es, (e) => e.amount);
     const days = monthDays(mk), ns = days.filter((ds) => !es.some((e) => e.date === ds)).length;
     cells += mk > cur ? `<div class="pcell future mcell"><span class="pd">${monthLabel(mk, { month: "short" })}</span></div>`
-      : spendCell(days.length ? sp / days.length : 0, monthBudget(mk), `<span class="pd">${monthLabel(mk, { month: "short" })}</span><b>${sp ? kAmt(sp) : ""}</b><span class="pd2">${days.length && ns ? ns + " no-spend" : ""}</span>`, `data-month="${mk}"`, "mcell");
+      : spendCell(days.length ? sum(es.filter(inBudget), (e) => e.amount) / days.length : 0, monthBudget(mk), `<span class="pd">${monthLabel(mk, { month: "short" })}</span><b>${sp ? kAmt(sp) : ""}</b><span class="pd2">${days.length && ns ? ns + " no-spend" : ""}</span>`, `data-month="${mk}"`, "mcell");
   }
   const tot = sum(expenses, (e) => e.amount);
   const months = [...new Set(expenses.map((e) => e.date.slice(0, 7)))];
@@ -890,7 +893,7 @@ function heatmap(kind) {
     let fill = "#141414", op = 1;
     if (tracked(ds) && ds >= S.liveStart) {
       if (kind === "read") { const p = pagesOn(ds); if (p > 0) { fill = GOLD; op = p >= goal * 1.5 ? 1 : p >= goal ? 0.75 : p >= goal / 2 ? 0.5 : 0.28; } }
-      else { const s = spentOn(ds); if (s === 0) { fill = "#1f1f1f"; } else if (s > budget) fill = RED; else { fill = GOLD; op = s > budget * 0.66 ? 0.75 : s > budget * 0.33 ? 0.5 : 0.28; } }
+      else { const s = budgetSpentOn(ds); if (spentOn(ds) === 0) { fill = "#1f1f1f"; } else if (s > budget) fill = RED; else { fill = GOLD; op = s > budget * 0.66 ? 0.75 : s > budget * 0.33 ? 0.5 : 0.28; } }
     } else fill = "#0a0a0a";
     cells += `<rect x="${x}" y="${y}" width="${cs}" height="${cs}" rx="2" fill="${fill}" fill-opacity="${op}"><title>${fmtDate(ds)}: ${kind === "read" ? pagesOn(ds) + " pages" : money(spentOn(ds))}</title></rect>`;
   }
@@ -1078,7 +1081,8 @@ function expenseSheet(e, pre = {}) {
     <label>Where did you spend it?</label><input id="eNote" placeholder="Lunch at Café Mocha" value="${esc(e?.note || pre.note || "")}">
     <label>Category</label><div class="chips" id="eCats"></div>
     <label>Paid from</label><div class="grid2" id="eFrom" style="margin:4px 0 10px"></div>
-    <div id="eHowWrap"><label>How did you pay online?</label><div class="chips" id="eMeth"></div></div>
+    <div id="eHowWrap"><label>How did you pay online?</label><div class="chips" id="eMeth"></div>
+      <label class="obToggle"><input type="checkbox" id="eOut" ${e?.outsideBudget || pre.outsideBudget ? "checked" : ""}><span><b>Outside my daily budget</b><br><span class="muted small">For one-offs like rent, a phone or a gift. Still counted in Money and savings, just not against your ${money(Number(S.settings.dailyBudget) || 0)} a day.</span></span></label></div>
     <label>How do you feel about it?</label><div class="chips" id="eMood"></div>
     ${goals.length ? `<label>Paid from a savings goal? (optional)</label><select id="eGoal"><option value="">No, regular spending</option>${goals.map((g) => `<option value="${g.id}" ${g.id === (e?.goalId || pre.goalId) ? "selected" : ""}>${g.emoji} ${esc(g.name)} (${money(goalAvail(g))} left)</option>`).join("")}</select>` : ""}
     <label>Date</label><input id="eDate" type="date" value="${e?.date || pre.date || today()}">
@@ -1100,7 +1104,7 @@ function expenseSheet(e, pre = {}) {
     if (!e) setTimeout(() => (pre.amount ? $("eNote") : $("eAmt")).focus(), 250);
     $("eSave").onclick = () => {
       const amount = Number($("eAmt").value); if (!amount || amount <= 0) return toast("Enter an amount");
-      addExpense({ amount, category: cat, method, mood, note: $("eNote").value.trim(), date: $("eDate").value || today(), ts: e?.ts, goalId: $("eGoal")?.value || null, smsAt: e?.smsAt }, e?.id);
+      addExpense({ amount, category: cat, method, mood, note: $("eNote").value.trim(), date: $("eDate").value || today(), ts: e?.ts, goalId: $("eGoal")?.value || null, smsAt: e?.smsAt, outsideBudget: $("eOut").checked }, e?.id);
       closeSheet();
       const price = Number(S.settings.bookPrice) || 400;
       toast(`${isCash(method) ? "💵 From cash wallet" : "🏦 From bank"} ✓${amount >= price / 2 ? ` · about ${(amount / price).toFixed(1)} books 📚` : ""}`);
@@ -1554,7 +1558,8 @@ function smsSheet() {
     : `<label>Where did you spend it?</label><input id="sNote" placeholder="${p.merchant ? esc(p.merchant) + ", " : ""}e.g. lunch with team">
        <label>Category</label><div class="chips" id="sCat"></div>
        <label>Paid with</label><div class="chips" id="sMeth"></div>
-       <label>How do you feel about it?</label><div class="chips" id="sMood"></div>`}
+       <label>How do you feel about it?</label><div class="chips" id="sMood"></div>
+       <label class="obToggle"><input type="checkbox" id="sOut"><span><b>Outside my daily budget</b><br><span class="muted small">A one-off like rent, a phone or a gift. Still counted in Money and savings.</span></span></label>`}
     <label>Date</label><input id="sDate" type="date" value="${date}">
     <button class="${p.atm ? "ghost" : "primary"} full" id="sSave">${p.credit ? "Save as income" : "Save as expense"}</button>
     <div class="grid2" style="margin-top:8px">${p.credit ? `<button class="ghost" id="sSkip">Not income</button>` : `<button class="ghost" id="sCashW">${p.atm ? "Not an expense" : "🏧 Cash withdrawal"}</button>`}<button class="ghost" id="sLater">Later</button></div>
@@ -1576,7 +1581,7 @@ function smsSheet() {
       const amount = amt(); if (!amount) return toast("Enter the amount");
       const note = $("sNote").value.trim(), d = $("sDate").value || date;
       if (p.credit) save("income", { amount, source: src, to: "Bank", note: note || p.merchant || src, date: d, ts: Date.now(), smsAt, smsLinked: true });
-      else { if (!note) return toast("Write where you spent it"); addExpense({ amount, category: cat, method, mood, note, date: d, smsAt }); }
+      else { if (!note) return toast("Write where you spent it"); addExpense({ amount, category: cat, method, mood, note, date: d, smsAt, outsideBudget: $("sOut")?.checked }); }
       toast("Saved ✓"); done();
     };
     $("sSkip").onclick = done;

@@ -331,6 +331,10 @@ function parseQuick(raw) {
   const amount = Number(amtMatch[1].replace(/,/g, "")) * (amtMatch[2] ? 1000 : 1);
   const date = /\byesterday\b/.test(low) ? addDays(today(), -1) : today();
   let note = t.replace(amtMatch[0].trim(), "").replace(/\byesterday\b/i, "").replace(/^\+/, "").replace(/\s+/g, " ").trim();
+  if (/^(?:sip|invest(?:ed|ment)?|mutual fund|mf)\b/.test(low)) {
+    note = note.replace(/^(sip|invest(ed|ment)?|mutual fund|mf)\b/i, "").trim() || "SIP";
+    return { kind: "invest", amount, note, date, label: `📈 Invest ${money(amount)} · from bank · not spending, not in budget${note !== "SIP" ? " · " + note : ""}` };
+  }
   if ((m = low.match(/^(?:\+|salary|income|earned|got|received|refund|freelance|gift)/))) {
     const src = /salary/.test(low) ? "Salary" : /refund/.test(low) ? "Refund" : /gift/.test(low) ? "Gift" : /earned|freelance/.test(low) ? "Freelance" : "Other";
     note = note.replace(/^(salary|income|earned|got|received|refund|freelance|gift)\b/i, "").trim();
@@ -353,6 +357,7 @@ function applyQuick() {
   if (p.kind === "note") { save("notes", { bookId: p.book.id, bookTitle: p.book.title, text: p.text, date: today(), ts: Date.now() }); toast("Note saved 🗒️"); }
   if (p.kind === "quote") { save("quotes", { bookId: p.book?.id || null, bookTitle: p.book?.title || "", text: p.text, page: p.page, date: today(), ts: Date.now() }); toast("Quote saved ❝"); }
   if (p.kind === "read" && !logReading(p.book, p.page, p.minutes, today())) return;
+  if (p.kind === "invest") { save("adjust", { type: "invest", account: "bank", amount: -p.amount, note: p.note, date: p.date, ts: Date.now() }); toast(`📈 ${money(p.amount)} invested ✓`); }
   if (p.kind === "income") { save("income", { amount: p.amount, source: p.source, to: /cash/i.test(p.note) ? "Cash" : "Bank", note: p.note.replace(/\bcash\b/i, "").trim(), date: p.date, ts: Date.now() }); toast(`+${money(p.amount)} income ✓`); }
   if (p.kind === "expense") {
     addExpense(p);
@@ -461,6 +466,7 @@ function bindItems(el) {
     const x = findEntry(it.dataset.kind, it.dataset.id); if (!x) return;
     if (it.dataset.kind === "exp") return expenseSheet(x);
     if (it.dataset.kind === "inc") return incomeSheet(x);
+    if (it.dataset.kind === "adj" && x.type === "invest") return investSheet(x);
     if (it.dataset.kind === "adj") return openSheet(`<h3>${(ADJ[x.type] || ["", "Adjustment"])[1]}</h3><p class="muted">${money(Math.abs(x.amount))} · ${fmtDate(x.date)}${x.note ? "<br>" + esc(x.note) : ""}</p><button class="danger full" id="del">Delete</button>`, () => { $("del").onclick = () => { remove("adjust", x.id); closeSheet(); }; });
     openSheet(`<h3>${esc(x.bookTitle)}</h3><p class="muted">${x.pages} pages on ${fmtDate(x.date)}</p><button class="danger full" id="del">Delete this entry</button>`, () => {
       $("del").onclick = () => {
@@ -557,6 +563,8 @@ async function renderMoney() {
   $("mIncome").textContent = money(inc); $("mTotal").textContent = money(spent);
   $("mTotalLbl").textContent = f === "all" ? "Spent" : f === "cash" ? "Spent in cash" : "Spent online";
   $("mSaved").textContent = inc ? money(inc - spentAll) : "—";
+  const invested = sum(adjust.filter((a) => a.type === "invest"), (a) => Math.abs(a.amount));
+  $("mInvested").innerHTML = invested ? `📈 incl. ${money(invested)} invested` : "";
   $("mRate").textContent = inc ? Math.round(((inc - spentAll) / inc) * 100) + "%" : "—";
   $("mRegret").textContent = money(sum(expenses.filter((e) => e.mood === "regret"), (e) => e.amount));
   const days = monthDays(mk);
@@ -1053,6 +1061,7 @@ $("btnReadNow").onclick = () => readSheet();
 $("btnSpendNow").onclick = () => expenseSheet();
 $("btnAddExp").onclick = () => expenseSheet();
 $("btnAddInc").onclick = () => incomeSheet();
+$("btnAddSip").onclick = () => investSheet();
 $("btnAddBook").onclick = () => bookSheet();
 $("btnAddWish").onclick = () => bookSheet(null, "wish");
 $("btnAddQuote").onclick = () => quoteSheet();
@@ -1563,7 +1572,7 @@ function smsSheet() {
     <label>Date</label><input id="sDate" type="date" value="${date}">
     <button class="${p.atm ? "ghost" : "primary"} full" id="sSave">${p.credit ? "Save as income" : "Save as expense"}</button>
     <div class="grid2" style="margin-top:8px">${p.credit ? `<button class="ghost" id="sSkip">Not income</button>` : `<button class="ghost" id="sCashW">${p.atm ? "Not an expense" : "🏧 Cash withdrawal"}</button>`}<button class="ghost" id="sLater">Later</button></div>
-    ${p.credit ? "" : `<button class="ghost full" id="sSkip" style="margin-top:8px">Not an expense (own transfer etc.)</button>`}`, () => {
+    ${p.credit ? "" : `<button class="ghost full" id="sSip" style="margin-top:8px">📈 It's my SIP / investment</button><button class="ghost full" id="sSkip" style="margin-top:8px">Not an expense (own transfer etc.)</button>`}`, () => {
     if (p.credit) chips($("sSrc"), SOURCES.map(([s, e]) => [s, `${e} ${s}`]), src, (v) => (src = v));
     else {
       chips($("sCat"), CATS.map(([c, e]) => [c, `${e} ${c}`]), cat, (v) => (cat = v));
@@ -1576,6 +1585,7 @@ function smsSheet() {
     if ($("sDup")) $("sDup").onclick = () => { save(p.credit ? "income" : "expenses", { smsLinked: true, smsAt }, dup.id); toast("Linked ✓ Not counted twice"); done(); };
     const atm = () => { if (!amt()) return toast("Enter the amount"); save("adjust", { type: "atm", account: "bank", amount: amt(), note: "ATM withdrawal", date: $("sDate").value || date, ts: Date.now(), smsAt }); toast("🏧 Moved to your cash wallet"); done(); };
     if ($("sAtm")) $("sAtm").onclick = atm;
+    if ($("sSip")) $("sSip").onclick = () => { if (!amt()) return toast("Enter the amount"); save("adjust", { type: "invest", account: "bank", amount: -amt(), note: $("sNote").value.trim() || p.merchant || "SIP", date: $("sDate").value || date, ts: Date.now(), smsAt }); toast("📈 Saved as investment"); done(); };
     if ($("sCashW")) $("sCashW").onclick = p.atm ? done : atm;
     $("sSave").onclick = () => {
       const amount = amt(); if (!amount) return toast("Enter the amount");
@@ -1641,7 +1651,7 @@ function stackChart(groups, colors, fmt, legend, o = {}) {
 }
 
 // ================= Savings: bank balance, cash wallet, monthly log, goals =================
-const ADJ = { atm: ["🏧", "ATM withdrawal"], fee: ["🏦", "Bank charge / fee"], other: ["✍️", "Other difference"], cashadj: ["💵", "Cash difference"] };
+const ADJ = { invest: ["📈", "Investment / SIP"], atm: ["🏧", "ATM withdrawal"], fee: ["🏦", "Bank charge / fee"], other: ["✍️", "Other difference"], cashadj: ["💵", "Cash difference"] };
 const activeGoals = () => S.goals.filter((g) => !g.archived).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.createdAt || "").localeCompare(b.createdAt || ""));
 const goalAvail = (g) => (Number(g.allocated) || 0) - (S.goalSpent[g.id] || 0);
 const booksGoal = () => activeGoals().find((g) => g.isBooks);
@@ -1660,9 +1670,10 @@ function flows(d) {   // money movement in a set of entries (only from the day s
   const onl = sum(ex.filter((e) => !isCash(e.method)), (e) => e.amount), csh = sum(ex.filter((e) => isCash(e.method)), (e) => e.amount);
   const incB = sum(inc.filter((i) => i.to !== "Cash"), (i) => i.amount), incC = sum(inc.filter((i) => i.to === "Cash"), (i) => i.amount);
   const atm = sum(adj.filter((a) => a.type === "atm"), (a) => a.amount);
-  const adjB = sum(adj.filter((a) => a.type !== "atm" && a.account !== "cash"), (a) => a.amount);
+  const inv = sum(adj.filter((a) => a.type === "invest"), (a) => Math.abs(a.amount));   // SIPs: out of the bank, into investments
+  const adjB = sum(adj.filter((a) => a.type !== "atm" && a.type !== "invest" && a.account !== "cash"), (a) => a.amount);
   const adjC = sum(adj.filter((a) => a.type !== "atm" && a.account === "cash"), (a) => a.amount);
-  return { onl, csh, incB, incC, atm, adjB, adjC, bank: incB - onl - atm + adjB, cash: incC - csh + atm + adjC };
+  return { onl, csh, incB, incC, atm, inv, adjB, adjC, bank: incB - onl - atm - inv + adjB, cash: incC - csh + atm + adjC };
 }
 const startMonth = () => S.settings.bankStartDate.slice(0, 7);
 function opening(mk) {
@@ -1672,7 +1683,7 @@ function opening(mk) {
 }
 async function buildMonth(mk, open) {
   const d = await monthData(mk), f = flows(d), old = S.months.find((m) => m.id === mk) || {};
-  return { ...old, id: mk, opening: open.bank, cashOpening: open.cash, income: f.incB + f.incC, online: f.onl, cash: f.csh, atm: f.atm, adjust: f.adjB,
+  return { ...old, id: mk, opening: open.bank, cashOpening: open.cash, income: f.incB + f.incC, online: f.onl, cash: f.csh, atm: f.atm, invested: f.inv, adjust: f.adjB,
     closing: open.bank + f.bank, cashClosing: open.cash + f.cash, saved: f.bank, allocations: old.allocations || {}, allocated: old.allocated ?? false };
 }
 let closing = false;
@@ -1764,6 +1775,7 @@ async function renderSavings() {
     <div class="card"><div class="muted small">🏦 Bank balance (online) · your savings</div><div class="stat gold" style="font-size:36px">${money(nb.bank)}</div>
       <div class="muted small">${lastMatch} · started ${fmtDate(S.settings.bankStartDate, { day: "numeric", month: "short", year: "numeric" })}</div>
       <div class="grid2" style="margin-top:12px"><button class="ghost sm" id="svMatch">🔍 Match my bank</button><button class="ghost sm" id="svAtm">🏧 ATM withdrawal</button></div></div>
+    <div class="card" id="svInvest"></div>
     <div class="card"><div class="row between"><div><div class="muted small">💵 Cash wallet</div><div class="stat">${money(nb.cash)}</div></div><button class="ghost sm" id="svCash">Count my cash</button></div>
       <div class="muted small">ATM withdrawals add to it, cash spends take from it. Not counted as spending.</div></div>
     <div class="row between"><h2>🎯 Goals</h2><button class="ghost sm" id="svGoal">+ Goal</button></div>
@@ -1780,7 +1792,7 @@ async function renderSavings() {
       <div class="insight"><div class="row between"><b>${monthLabel(cur, { month: "long", year: "numeric" })} <span class="tag">in progress</span></b><b class="${nb.f.bank >= 0 ? "gold" : ""}">${nb.f.bank >= 0 ? "+" : ""}${money(nb.f.bank)}</b></div>
         <div class="muted small">${money(nb.open.bank)} → ${money(nb.bank)} · income ${money(nb.f.incB + nb.f.incC)} · online ${money(nb.f.onl)} · cash ${money(nb.f.csh)}</div></div>
       ${months.map((m) => `<div class="insight" data-month="${m.id}" style="cursor:pointer"><div class="row between"><b>${monthLabel(m.id, { month: "long", year: "numeric" })}</b><b style="color:${m.saved >= 0 ? GOLD : RED}">${m.saved >= 0 ? "+" : ""}${money(m.saved)}</b></div>
-        <div class="muted small">${money(m.opening)} → ${money(m.closing)} · income ${money(m.income)} · online ${money(m.online)} · cash ${money(m.cash)}${m.atm ? ` · ATM ${money(m.atm)}` : ""}${m.adjust ? ` · adjustments ${money(m.adjust)}` : ""}</div>
+        <div class="muted small">${money(m.opening)} → ${money(m.closing)} · income ${money(m.income)} · online ${money(m.online)} · cash ${money(m.cash)}${m.atm ? ` · ATM ${money(m.atm)}` : ""}${m.invested ? ` · 📈 invested ${money(m.invested)}` : ""}${m.adjust ? ` · adjustments ${money(m.adjust)}` : ""}</div>
         <div class="small" style="margin-top:4px">${Object.entries(m.allocations || {}).filter(([, v]) => v).map(([id, v]) => { const g = S.goals.find((x) => x.id === id); return `<span class="tag" style="margin:2px 4px 0 0">${g ? g.emoji + " " + esc(g.name) : "Goal"} ${money(v)}</span>`; }).join("") || (m.saved > 0 ? (m.allocated ? `<span class="muted">kept as free savings</span>` : `<span class="gold">not split yet</span>`) : "")}</div></div>`).join("")}
       ${months.length ? "" : `<div class="muted small" style="padding-top:8px">Your first full month appears here on the 1st.</div>`}
     </div>
@@ -1789,6 +1801,16 @@ async function renderSavings() {
   $("svAtm").onclick = () => atmSheet();
   $("svCash").onclick = () => countCashSheet();
   $("svGoal").onclick = () => goalSheet();
+  { // investments (SIPs): this month and this year
+    const y = cur.slice(0, 4), { adjust: ya } = await rangeData(`${y}-01-01`, `${y}-12-31`), iv = ya.filter((x) => x.type === "invest");
+    const tm = sum(iv.filter((x) => x.date.startsWith(cur)), (x) => Math.abs(x.amount)), ty = sum(iv, (x) => Math.abs(x.amount));
+    if ($("svInvest")) {
+      $("svInvest").innerHTML = `<div class="row between"><div><div class="muted small">📈 Invested (SIPs)</div><div class="stat">${money(tm)} <span class="muted" style="font-size:14px">this month</span></div>
+        <div class="muted small">${money(ty)} in ${y}${iv.length ? ` · last: ${esc(iv.sort((a, b) => b.date.localeCompare(a.date))[0].note || "SIP")}, ${fmtDate(iv[0].date, { day: "numeric", month: "short" })}` : ""}</div></div>
+        <button class="ghost sm" id="svSip" style="white-space:nowrap;flex:none">+ SIP</button></div>`;
+      $("svSip").onclick = () => investSheet();
+    }
+  }
   if ($("svAlloc")) $("svAlloc").onclick = () => allocSheet(months.filter((m) => !m.allocated && m.saved > 0).sort((a, b) => a.id.localeCompare(b.id))[0]);
   $("svRecalc").onclick = () => recalcMonths();
   $("svEdit").onclick = () => setupSheet(null, true);
@@ -1842,6 +1864,23 @@ function countCashSheet() {
       if (Math.abs(diff) < 1) { closeSheet(); return toast("Cash wallet matches ✓"); }
       reconcileSheet(diff, "cash", { bankSays: v, expected: nowBalances().cash });
     };
+  });
+}
+function investSheet(x) {   // a SIP or other investment: leaves the bank, isn't spending, isn't in the daily budget
+  const last = (S.adjust || []).filter((a) => a.type === "invest").sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
+  openSheet(`<h3>📈 ${x ? "Edit investment" : "SIP / investment"}</h3><p class="muted small" style="margin-top:4px">Comes out of your bank balance. It's saving, not spending, so it isn't counted in "Spent" or your daily budget.</p>
+    <label>Amount</label><input id="ivAmt" type="number" inputmode="decimal" value="${x ? Math.abs(x.amount) : last ? Math.abs(last.amount) : ""}" style="font-size:24px;font-family:var(--serif)">
+    <label>What is it?</label><input id="ivNote" placeholder="e.g. Nifty 50 index fund SIP" value="${esc(x?.note || last?.note || "")}">
+    <label>Date</label><input id="ivDate" type="date" value="${x?.date || today()}">
+    <button class="primary full" id="ivSave">Save</button>
+    ${x ? `<button class="danger full" id="ivDel" style="margin-top:8px">Delete</button>` : last ? `<div class="muted small" style="margin-top:8px">Filled in from your last one (${fmtDate(last.date, { day: "numeric", month: "short" })}).</div>` : ""}`, () => {
+    if (!x) setTimeout(() => $("ivAmt").focus(), 250);
+    $("ivSave").onclick = () => {
+      const a = Number($("ivAmt").value); if (!a || a <= 0) return toast("Enter the amount");
+      save("adjust", { type: "invest", account: "bank", amount: -a, note: $("ivNote").value.trim() || "SIP", date: $("ivDate").value || today(), ts: x?.ts || Date.now() }, x?.id);
+      closeSheet(); toast(`📈 ${money(a)} invested ✓`);
+    };
+    if (x) $("ivDel").onclick = () => { if (confirm("Delete this investment entry?")) { remove("adjust", x.id); closeSheet(); } };
   });
 }
 function atmSheet() {

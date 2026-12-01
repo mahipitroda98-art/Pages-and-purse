@@ -73,14 +73,14 @@ function save(name, data, id) {
     const ref = id ? doc(col(name), id) : doc(col(name)); rid = ref.id;
     setDoc(ref, { ...data, id: rid }, { merge: true }).catch((e) => toast("Save failed: " + e.code));
   }
-  S.monthCache = {}; moneyChanged(name, data, id && (S[name] || []).find((x) => x.id === id));
+  S.monthCache = {}; if (name === "adjust") S.investAll = null; moneyChanged(name, data, id && (S[name] || []).find((x) => x.id === id));
   return rid;
 }
 function remove(name, id) {
   const old = (S[name] || []).find((x) => x.id === id);
   if (DEMO.on) { delete (DEMO.mem[name] || {})[id]; demoSync(name); }
   else deleteDoc(doc(col(name), id)).catch((e) => toast("Delete failed: " + e.code));
-  S.monthCache = {}; moneyChanged(name, old);
+  S.monthCache = {}; if (name === "adjust") S.investAll = null; moneyChanged(name, old);
 }
 function saveSettings(patch) {
   Object.assign(S.settings, patch);
@@ -1801,14 +1801,29 @@ async function renderSavings() {
   $("svAtm").onclick = () => atmSheet();
   $("svCash").onclick = () => countCashSheet();
   $("svGoal").onclick = () => goalSheet();
-  { // investments (SIPs): this month and this year
-    const y = cur.slice(0, 4), { adjust: ya } = await rangeData(`${y}-01-01`, `${y}-12-31`), iv = ya.filter((x) => x.type === "invest");
-    const tm = sum(iv.filter((x) => x.date.startsWith(cur)), (x) => Math.abs(x.amount)), ty = sum(iv, (x) => Math.abs(x.amount));
+  { // investments: total till now (what you had before the app + every SIP logged here), this month, this year, by fund
+    if (!S.investAll) S.investAll = await fetchWhere("adjust", [["type", "==", "invest"]]);
+    const iv = S.investAll.slice().sort((a, b) => b.date.localeCompare(a.date)), amt = (x) => Math.abs(x.amount);
+    const before = Number(S.settings.investBefore) || 0, logged = sum(iv, amt), y = cur.slice(0, 4);
+    const tm = sum(iv.filter((x) => x.date.startsWith(cur)), amt), ty = sum(iv.filter((x) => x.date.startsWith(y)), amt);
+    const funds = {}; for (const x of iv) { const k = (x.note || "SIP").trim(), key = k.toLowerCase(); (funds[key] = funds[key] || { name: k, total: 0, n: 0, last: x.date }).total += amt(x); funds[key].n++; }
+    const fundRows = Object.values(funds).sort((a, b) => b.total - a.total);
     if ($("svInvest")) {
-      $("svInvest").innerHTML = `<div class="row between"><div><div class="muted small">📈 Invested (SIPs)</div><div class="stat">${money(tm)} <span class="muted" style="font-size:14px">this month</span></div>
-        <div class="muted small">${money(ty)} in ${y}${iv.length ? ` · last: ${esc(iv.sort((a, b) => b.date.localeCompare(a.date))[0].note || "SIP")}, ${fmtDate(iv[0].date, { day: "numeric", month: "short" })}` : ""}</div></div>
-        <button class="ghost sm" id="svSip" style="white-space:nowrap;flex:none">+ SIP</button></div>`;
+      $("svInvest").innerHTML = `<div class="row between" style="align-items:flex-start"><div><div class="muted small">📈 Total invested till now</div>
+          <div class="stat gold" style="font-size:32px">${money(before + logged)}</div></div>
+          <button class="primary sm" id="svSip" style="white-space:nowrap;flex:none">+ Add SIP</button></div>
+        <div class="muted small" style="margin-top:2px">${before ? `${money(before)} before the app + ${money(logged)} added here` : logged ? `${money(logged)} added here` : "Add the SIPs you make each month, and what you'd already invested before."}</div>
+        <div class="grid3" style="margin-top:12px;text-align:left">
+          <div><div class="muted small">This month</div><b>${money(tm)}</b></div><div><div class="muted small">In ${y}</div><b>${money(ty)}</b></div><div><div class="muted small">Before the app</div><b>${money(before)}</b></div></div>
+        ${fundRows.length ? `<div style="margin-top:12px">${fundRows.map((f) => `<div class="row between small" style="padding:6px 0;border-top:1px solid var(--line)"><span>${esc(f.name)} <span class="muted">· ${f.n} time${f.n === 1 ? "" : "s"}, last ${fmtDate(f.last, { day: "numeric", month: "short" })}</span></span><b>${money(f.total)}</b></div>`).join("")}</div>` : ""}
+        <button class="ghost sm full" id="svInvBefore" style="margin-top:10px">✏️ ${before ? "Change" : "Add"} what I'd invested before the app</button>`;
       $("svSip").onclick = () => investSheet();
+      $("svInvBefore").onclick = () => openSheet(`<h3>📈 Invested before the app</h3><p class="muted small" style="margin-top:4px">The total you'd already put into SIPs, mutual funds, stocks and so on before you started logging them here. It's added to "Total invested till now". It doesn't change your bank balance or budget.</p>
+        <label>Amount</label><input id="ibAmt" type="number" inputmode="decimal" value="${before || ""}" style="font-size:24px;font-family:var(--serif)">
+        <button class="primary full" id="ibSave">Save</button>`, () => {
+        setTimeout(() => $("ibAmt").focus(), 250);
+        $("ibSave").onclick = () => { saveSettings({ investBefore: Math.max(0, Number($("ibAmt").value) || 0) }); closeSheet(); toast("Saved ✓"); renderMoney(); };
+      });
     }
   }
   if ($("svAlloc")) $("svAlloc").onclick = () => allocSheet(months.filter((m) => !m.allocated && m.saved > 0).sort((a, b) => a.id.localeCompare(b.id))[0]);

@@ -564,7 +564,7 @@ async function renderMoney() {
   $("mTotalLbl").textContent = f === "all" ? "Spent" : f === "cash" ? "Spent in cash" : "Spent online";
   $("mSaved").textContent = inc ? money(inc - spentAll) : "—";
   const invested = sum(adjust.filter((a) => a.type === "invest"), (a) => Math.abs(a.amount));
-  $("mInvested").innerHTML = invested ? `📈 incl. ${money(invested)} invested` : "";
+  $("mInvested").innerHTML = invested ? (inc ? `📈 incl. ${money(invested)} invested` : `📈 ${money(invested)} invested this month`) : "";
   $("mRate").textContent = inc ? Math.round(((inc - spentAll) / inc) * 100) + "%" : "—";
   $("mRegret").textContent = money(sum(expenses.filter((e) => e.mood === "regret"), (e) => e.amount));
   const days = monthDays(mk);

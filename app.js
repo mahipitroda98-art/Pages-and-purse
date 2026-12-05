@@ -537,6 +537,7 @@ function renderBooks() {
   $("shelfNote").textContent = done.length ? `${done.length} finished · ${thisYear} in ${year} · ${sum(done, (b) => b.totalPages).toLocaleString("en-IN")} pages total` : "";
   document.querySelectorAll("#s-books [data-book]").forEach((el) => el.onclick = () => bookDetail(S.books.find((b) => b.id === el.dataset.book)));
   renderQuotes();
+  renderBookCal();
 }
 function renderQuotes() {
   const q = ($("quoteSearch").value || "").toLowerCase();
@@ -740,41 +741,65 @@ function pageCell(op, inner, extra = "", cls = "") {   // gold cell whose streng
   return `<div class="pcell${op ? "" : " none"}${cls ? " " + cls : ""}" ${extra} style="${op ? `background:rgba(232,178,58,${op});color:${dark ? "#000" : "var(--ink)"}` : ""}">${inner}</div>`;
 }
 const pageLegend = () => `<div class="row small muted" style="gap:12px;flex-wrap:wrap;margin-top:12px">${[[0, "none"], [0.28, "some"], [0.75, "goal"], [1, "1.5× goal"]].map(([o, l]) => `<span class="row" style="gap:5px"><i class="lg" style="background:${o ? `rgba(232,178,58,${o})` : "#141414"}"></i>${l}</span>`).join("")}</div>`;
-async function pagesCalendar(mk) {
-  const { reads } = await monthData(mk), goal = Number(S.settings.pageGoal) || 20, t = today();
+function pageCalBody(mk, reads) {   // calendar grid + a day panel; used in Insights and on the Books tab
+  const goal = Number(S.settings.pageGoal) || 20, t = today();
   const by = {}; for (const r of reads) if (r.pages > 0) (by[r.date] = by[r.date] || []).push(r);
   const pagesOf = (ds) => sum(by[ds] || [], (r) => r.pages);
   const n = daysInMonth(mk), first = (new Date(mk + "-01T00:00:00").getDay() + 6) % 7;   // Monday = 0
-  const total = sum(reads, (r) => r.pages), daysRead = Object.keys(by).length;
   const best = Object.keys(by).sort((a, b) => pagesOf(b) - pagesOf(a))[0];
   let cells = "";
   for (let i = 0; i < first; i++) cells += `<div></div>`;
   for (let d = 1; d <= n; d++) {
-    const ds = `${mk}-${pad(d)}`, pg = pagesOf(ds), future = ds > t;
-    cells += future ? `<div class="pcell future"><span class="pd">${d}</span></div>`
+    const ds = `${mk}-${pad(d)}`, pg = pagesOf(ds);
+    cells += ds > t ? `<div class="pcell future"><span class="pd">${d}</span></div>`
       : pageCell(pageLevel(pg, goal), `<span class="pd">${d}</span><b>${pg || ""}</b>`, `data-day="${ds}"${ds === t ? ' data-today="1"' : ""}`);
   }
   const dayInfo = (ds) => {
     const rs = by[ds] || [];
     return `<b>${fmtDate(ds, { weekday: "long", day: "numeric", month: "long" })}</b><div class="muted small" style="margin-top:2px">${rs.length
-      ? `${pagesOf(ds)} pages${pagesOf(ds) >= goal ? " · goal reached 🏆" : ` · ${goal - pagesOf(ds)} short of your goal`}` : ds > t ? "Still to come" : "No reading logged"}</div>`
+      ? `${pagesOf(ds)} pages${pagesOf(ds) >= goal ? " · goal reached 🏆" : ` · ${goal - pagesOf(ds)} short of your ${goal}-page goal`}` : ds > t ? "Still to come" : "No reading logged"}</div>`
       + rs.map((r) => `<div class="row between small" style="margin-top:8px"><span>📖 ${esc(r.bookTitle || "")}</span><span>${r.pages} p${r.minutes ? ` · ${r.minutes} min` : ""}</span></div>`).join("");
   };
+  const startDay = mk === mkey(new Date()) ? t : best || `${mk}-01`;
+  const html = `<div class="pcal">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<div class="pdow">${x}</div>`).join("")}${cells}</div>
+    ${pageLegend()}<div class="muted small" style="margin-top:6px">Colours compare each day with your ${goal}-page daily goal.</div>
+    <div class="card dayInfo" style="margin-top:12px;background:#0a0a0a">${dayInfo(startDay)}</div>`;
+  const wire = (el) => {
+    const info = el.querySelector(".dayInfo");
+    const pick = (cell) => { el.querySelectorAll(".pcell.sel").forEach((c) => c.classList.remove("sel")); cell.classList.add("sel"); info.innerHTML = dayInfo(cell.dataset.day); };
+    el.querySelectorAll("[data-day]").forEach((c) => c.onclick = () => pick(c));
+    const st = el.querySelector(`[data-day="${startDay}"]`); if (st) st.classList.add("sel");
+  };
+  return { html, wire, pagesOf, best, total: sum(reads, (r) => r.pages), daysRead: Object.keys(by).length };
+}
+async function pagesCalendar(mk) {
+  const { reads } = await monthData(mk), cal = pageCalBody(mk, reads), best = cal.best;
   openSheet(`<div class="row between" style="padding-right:44px"><button class="ghost sm" id="pcPrev">‹</button><h3>${monthLabel(mk)}</h3><button class="ghost sm" id="pcNext" ${mk >= mkey(new Date()) ? "disabled style=\"opacity:.3\"" : ""}>›</button></div>
     <div class="grid3" style="margin-top:12px">
-      <div><div class="stat">${total.toLocaleString("en-IN")}</div><div class="muted small">pages</div></div>
-      <div><div class="stat">${daysRead}</div><div class="muted small">days read</div></div>
-      <div><div class="stat">${best ? pagesOf(best) : "—"}</div><div class="muted small">${best ? "best · " + fmtDate(best, { day: "numeric", month: "short" }) : "best day"}</div></div>
+      <div><div class="stat">${cal.total.toLocaleString("en-IN")}</div><div class="muted small">pages</div></div>
+      <div><div class="stat">${cal.daysRead}</div><div class="muted small">days read</div></div>
+      <div><div class="stat">${best ? cal.pagesOf(best) : "—"}</div><div class="muted small">${best ? "best · " + fmtDate(best, { day: "numeric", month: "short" }) : "best day"}</div></div>
     </div>
-    <div class="pcal" style="margin-top:14px">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<div class="pdow">${x}</div>`).join("")}${cells}</div>
-    ${pageLegend()}
-    <div class="card" id="pcInfo" style="margin-top:12px">${dayInfo(mk === mkey(new Date()) ? t : best || `${mk}-01`)}</div>`, (el) => {
+    <div style="margin-top:14px">${cal.html}</div>`, (el) => {
     $("pcPrev").onclick = () => pagesCalendar(shiftMonth(mk, -1));
     if (mk < mkey(new Date())) $("pcNext").onclick = () => pagesCalendar(shiftMonth(mk, 1));
-    const pick = (cell) => { el.querySelectorAll(".pcell.sel").forEach((c) => c.classList.remove("sel")); cell.classList.add("sel"); $("pcInfo").innerHTML = dayInfo(cell.dataset.day); };
-    el.querySelectorAll("[data-day]").forEach((c) => c.onclick = () => pick(c));
-    const start = el.querySelector(`[data-day="${mk === mkey(new Date()) ? t : best || ""}"]`); if (start) start.classList.add("sel");
+    cal.wire(el);
   });
+}
+// reading calendar on the Books tab, with its own month switch
+async function renderBookCal() {
+  const cur = mkey(new Date()), mk = S.bookCalMonth = S.bookCalMonth && S.bookCalMonth <= cur ? S.bookCalMonth : cur;
+  const { reads } = await monthData(mk); if (mk !== S.bookCalMonth) return;
+  const cal = pageCalBody(mk, reads), el = $("bookCal");
+  el.innerHTML = `<div class="row between"><button class="ghost sm" id="bcPrev">‹</button><b style="font-family:var(--serif);font-size:17px">${monthLabel(mk)}</b><button class="ghost sm" id="bcNext" ${mk >= cur ? "disabled style=\"opacity:.3\"" : ""}>›</button></div>
+    <div class="grid3" style="margin:12px 0 14px">
+      <div><div class="stat">${cal.total.toLocaleString("en-IN")}</div><div class="muted small">pages</div></div>
+      <div><div class="stat">${cal.daysRead}</div><div class="muted small">days read</div></div>
+      <div><div class="stat">${cal.best ? cal.pagesOf(cal.best) : "—"}</div><div class="muted small">${cal.best ? "best · " + fmtDate(cal.best, { day: "numeric", month: "short" }) : "best day"}</div></div>
+    </div>${cal.html}`;
+  cal.wire(el);
+  $("bcPrev").onclick = () => { S.bookCalMonth = shiftMonth(mk, -1); renderBookCal(); };
+  if (mk < cur) $("bcNext").onclick = () => { S.bookCalMonth = shiftMonth(mk, 1); renderBookCal(); };
 }
 async function pagesYear(y) {
   const { reads } = await rangeData(`${y}-01-01`, `${y}-12-31`), goal = Number(S.settings.pageGoal) || 20;

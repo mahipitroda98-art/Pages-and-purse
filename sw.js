@@ -1,7 +1,7 @@
 // Offline support. Firebase code never changes for a version, so it comes straight from the phone.
 // App files: the newest copy is fetched, but if the network is slow the saved copy opens the app
 // (the new copy is still saved for next time).
-const CACHE = "pages-purse-v20";
+const CACHE = "pages-purse-v21";
 const SHELL = ["./", "index.html", "app.js", "config.js", "manifest.json", "icon-180.png", "icon-192.png", "icon-512.png"];
 const WAIT = 2500;   // ms to wait for the network before opening the saved copy
 let fromCacheUntil = 0;   // once the page opened from the saved copy, its other files come from there too (so they match)

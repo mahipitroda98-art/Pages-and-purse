@@ -14,6 +14,14 @@ import {
 const app = initializeApp(firebaseConfig);
 // no redirect helper at start-up: getAuth() would load Google's sign-in frame on every launch before showing anything
 const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+// Open straight away for the user saved on this phone; Google re-checks the account in the background.
+// (Firebase otherwise waits for two network calls on every launch before showing anything.)
+if (typeof auth.reloadAndSetCurrentUserOrClear === "function") {
+  auth.reloadAndSetCurrentUserOrClear = async function (user) {
+    await this.directlySetCurrentUser(user);
+    setTimeout(() => user.reload().catch((e) => { if (e?.code !== "auth/network-request-failed") signOut(auth); }), 0);
+  };
+}
 const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
 });

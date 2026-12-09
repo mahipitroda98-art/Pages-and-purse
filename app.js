@@ -2,7 +2,8 @@
 import { ALLOWED_EMAIL, firebaseConfig, CURRENCY, SMS_SECRET } from "./config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut,
+  initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserPopupRedirectResolver,
+  GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
@@ -11,7 +12,8 @@ import {
 
 // ---------- setup ----------
 const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+// no redirect helper at start-up: getAuth() would load Google's sign-in frame on every launch before showing anything
+const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
 const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
 });
@@ -145,8 +147,8 @@ const isOwner = (u) => (u?.email || "").toLowerCase() === ALLOWED_EMAIL.toLowerC
 
 $("btnLogin").onclick = async () => {
   $("loginMsg").textContent = "";
-  try { keepToken(await signInWithPopup(auth, provider(false))); }
-  catch (e) { $("loginMsg").textContent = e.code === "auth/popup-blocked" ? "Popup blocked. Allow popups and try again." : "Sign-in failed: " + (e.code || e.message); }
+  try { keepToken(await signInWithPopup(auth, provider(false), browserPopupRedirectResolver)); }
+  catch (e) { $("loginMsg").textContent = e.code === "auth/popup-blocked" ? "Google sign-in is ready now. Tap Sign in again." : "Sign-in failed: " + (e.code || e.message); }
 };
 $("btnLogout").onclick = async () => { if (confirm("Sign out?")) { sessionStorage.clear(); await signOut(auth); } };
 
@@ -1261,7 +1263,7 @@ function bookSheet(b, defaultStatus) {
 // ---------- backup: Google Drive ----------
 async function getToken(interactive) {
   const t = cachedToken(); if (t || !interactive) return t;
-  const r = await signInWithPopup(auth, provider(true));
+  const r = await signInWithPopup(auth, provider(true), browserPopupRedirectResolver);
   if (!isOwner(r.user)) { await signOut(auth); throw new Error("wrong account"); }
   keepToken(r); return cachedToken();
 }
@@ -1307,7 +1309,7 @@ async function backup(interactive) {
     saveSettings({ lastBackup: Date.now() }); render();
     if (interactive) toast("Backed up to Google Drive ☁️");
   } catch (err) {
-    if (interactive) toast(err.message === "expired" ? "Drive session expired. Tap Back up again." : "Backup failed: " + (err.code || err.message));
+    if (interactive) toast(err.message === "expired" ? "Drive session expired. Tap Back up again." : err.code === "auth/popup-blocked" ? "Google sign-in is ready now. Tap Back up again." : "Backup failed: " + (err.code || err.message));
   } finally { backingUp = false; }
 }
 function maybeAutoBackup() { if (!DEMO.on && backupDue() && cachedToken()) backup(false); }
@@ -1331,7 +1333,7 @@ $("btnRestore").onclick = async () => {
       await batch.commit();
     }
     S.monthCache = {}; toast("Restored ✓");
-  } catch (err) { toast("Restore failed: " + (err.code || err.message)); }
+  } catch (err) { toast(err.code === "auth/popup-blocked" ? "Google sign-in is ready now. Tap Restore again." : "Restore failed: " + (err.code || err.message)); }
 };
 
 // ---------- export ----------

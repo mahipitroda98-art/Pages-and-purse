@@ -12,8 +12,20 @@ import {
 
 // ---------- setup ----------
 const app = initializeApp(firebaseConfig);
-// no redirect helper at start-up: getAuth() would load Google's sign-in frame on every launch before showing anything
-const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+// Google's sign-in frame: on iPhone Firebase loads it before showing anything. Load it in the background instead,
+// once the app is up, so a tap on Sign in / Back up can open Google's window straight away (iPhone blocks late pop-ups).
+Object.defineProperty(browserPopupRedirectResolver.prototype, "_shouldInitProactively", { get: () => false, configurable: true });
+const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence], popupRedirectResolver: browserPopupRedirectResolver });
+let signInReady = false, warming = null;
+function warmSignIn() {
+  if (signInReady || warming || !auth._popupRedirectResolver?._initialize) return warming;
+  warming = auth._popupRedirectResolver._initialize(auth).then(() => { signInReady = true; }).catch(() => {}).finally(() => { warming = null; });
+  return warming;
+}
+function signInNotReady(msg) {   // true if Google's window can't open yet; starts getting it ready
+  if (signInReady || !auth._popupRedirectResolver?._initialize) return false;
+  warmSignIn(); toast(msg); return true;
+}
 // Open straight away for the user saved on this phone; Google re-checks the account in the background.
 // (Firebase otherwise waits for two network calls on every launch before showing anything.)
 if (typeof auth.reloadAndSetCurrentUserOrClear === "function") {
@@ -155,6 +167,7 @@ const isOwner = (u) => (u?.email || "").toLowerCase() === ALLOWED_EMAIL.toLowerC
 
 $("btnLogin").onclick = async () => {
   $("loginMsg").textContent = "";
+  if (signInNotReady("Getting Google sign-in ready… tap Sign in again in a moment")) return;
   try { keepToken(await signInWithPopup(auth, provider(false), browserPopupRedirectResolver)); }
   catch (e) { $("loginMsg").textContent = e.code === "auth/popup-blocked" ? "Google sign-in is ready now. Tap Sign in again." : "Sign-in failed: " + (e.code || e.message); }
 };
@@ -164,6 +177,7 @@ onAuthStateChanged(auth, async (user) => {
   if (DEMO.on) return;
   S.unsub.forEach((u) => u()); S.unsub = [];
   $("loading").style.display = "none";
+  setTimeout(warmSignIn, 1500);
   if (!user) { $("app").style.display = "none"; $("login").style.display = "flex"; return; }
   if (!isOwner(user)) {
     await signOut(auth); $("loginMsg").textContent = "This app is private. Only its owner can sign in.";
@@ -1271,6 +1285,7 @@ function bookSheet(b, defaultStatus) {
 // ---------- backup: Google Drive ----------
 async function getToken(interactive) {
   const t = cachedToken(); if (t || !interactive) return t;
+  if (signInNotReady("Getting Google ready… tap again in a moment")) return null;
   const r = await signInWithPopup(auth, provider(true), browserPopupRedirectResolver);
   if (!isOwner(r.user)) { await signOut(auth); throw new Error("wrong account"); }
   keepToken(r); return cachedToken();
@@ -1326,7 +1341,7 @@ $("btnBackup").onclick = () => backup(true);
 $("btnRestore").onclick = async () => {
   if (DEMO.on) return toast("Not available in sample mode");
   try {
-    const token = await getToken(true);
+    const token = await getToken(true); if (!token) return;
     const folder = await findFile(token, "Pages & Purse Backup");
     const f = folder && await findFile(token, "pages-purse-backup-latest.json", folder.id);
     if (!f) return toast("No backup found in your Drive");

@@ -16,16 +16,26 @@ const app = initializeApp(firebaseConfig);
 // once the app is up, so a tap on Sign in / Back up can open Google's window straight away (iPhone blocks late pop-ups).
 Object.defineProperty(browserPopupRedirectResolver.prototype, "_shouldInitProactively", { get: () => false, configurable: true });
 const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence], popupRedirectResolver: browserPopupRedirectResolver });
-let signInReady = false, warming = null;
+let signInReady = false, warming = null, signInWaiting = false, readyAfterWait = false;
 function warmSignIn() {
   if (signInReady || warming || !auth._popupRedirectResolver?._initialize) return warming;
-  warming = auth._popupRedirectResolver._initialize(auth).then(() => { signInReady = true; }).catch(() => {}).finally(() => { warming = null; });
+  warming = auth._popupRedirectResolver._initialize(auth)
+    .then(() => { signInReady = true; if (signInWaiting) { readyAfterWait = true; toast("✓ Google is ready. Tap again to continue"); } })
+    .catch(() => { if (signInWaiting) toast("Couldn't reach Google. Check your signal and tap again"); })
+    .finally(() => { warming = null; signInWaiting = false; signInButtons(); });
   return warming;
+}
+function signInButtons() {   // Back up / Sign in buttons say what's happening while Google gets ready
+  const label = signInWaiting ? "Getting ready…" : readyAfterWait ? "✓ Tap to back up" : null;
+  const b = document.getElementById("btnBannerBackup"); if (b) b.textContent = label || "Back up";
+  const s = document.getElementById("btnBackup"); if (s) s.textContent = label || "☁️ Back up to Google Drive now";
+  const l = document.getElementById("btnLogin"); if (l) l.textContent = signInWaiting ? "Getting Google ready…" : readyAfterWait ? "✓ Tap to sign in with Google" : "Sign in with Google";
 }
 function signInNotReady(msg) {   // true if Google's window can't open yet; starts getting it ready
   if (signInReady || !auth._popupRedirectResolver?._initialize) return false;
-  warmSignIn(); toast(msg); return true;
+  signInWaiting = true; warmSignIn(); signInButtons(); toast(msg); return true;
 }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") warmSignIn(); });
 // Open straight away for the user saved on this phone; Google re-checks the account in the background.
 // (Firebase otherwise waits for two network calls on every launch before showing anything.)
 if (typeof auth.reloadAndSetCurrentUserOrClear === "function") {
@@ -167,7 +177,7 @@ const isOwner = (u) => (u?.email || "").toLowerCase() === ALLOWED_EMAIL.toLowerC
 
 $("btnLogin").onclick = async () => {
   $("loginMsg").textContent = "";
-  if (signInNotReady("Getting Google sign-in ready… tap Sign in again in a moment")) return;
+  if (signInNotReady("Getting Google ready… the button will tell you when to tap again")) return;
   try { keepToken(await signInWithPopup(auth, provider(false), browserPopupRedirectResolver)); }
   catch (e) { $("loginMsg").textContent = e.code === "auth/popup-blocked" ? "Google sign-in is ready now. Tap Sign in again." : "Sign-in failed: " + (e.code || e.message); }
 };
@@ -177,7 +187,7 @@ onAuthStateChanged(auth, async (user) => {
   if (DEMO.on) return;
   S.unsub.forEach((u) => u()); S.unsub = [];
   $("loading").style.display = "none";
-  setTimeout(warmSignIn, 1500);
+  setTimeout(warmSignIn, 0);   // straight after the app appears (starting it earlier holds up the start)
   if (!user) { $("app").style.display = "none"; $("login").style.display = "flex"; return; }
   if (!isOwner(user)) {
     await signOut(auth); $("loginMsg").textContent = "This app is private. Only its owner can sign in.";
@@ -416,7 +426,7 @@ function renderToday() {
     ? `<div class="banner warn row between"><div class="small">⚠️ ${age === Infinity ? "Your data isn't backed up to Drive yet" : `No Drive backup for ${Math.floor(age)} days`}</div><button class="primary sm" id="btnBannerBackup">Back up</button></div>`
     : backupDue() && !cachedToken()
       ? `<div class="banner row between"><div class="small">☁️ Today's Drive backup is ready</div><button class="primary sm" id="btnBannerBackup">Back up</button></div>` : "";
-  if ($("btnBannerBackup")) $("btnBannerBackup").onclick = () => backup(true);
+  if ($("btnBannerBackup")) { $("btnBannerBackup").onclick = () => backup(true); signInButtons(); }
   const nSms = S.inbox.length;
   $("smsBanner").innerHTML = nSms ? `<div class="banner row between"><div class="small">📩 ${nSms} transaction${nSms > 1 ? "s" : ""} from SMS need${nSms > 1 ? "" : "s"} a note</div><button class="primary sm" id="btnSms">Review</button></div>` : "";
   if (nSms) $("btnSms").onclick = () => smsSheet();
@@ -1285,7 +1295,7 @@ function bookSheet(b, defaultStatus) {
 // ---------- backup: Google Drive ----------
 async function getToken(interactive) {
   const t = cachedToken(); if (t || !interactive) return t;
-  if (signInNotReady("Getting Google ready… tap again in a moment")) return null;
+  if (signInNotReady("Getting Google ready… the button will tell you when to tap again")) return null;
   const r = await signInWithPopup(auth, provider(true), browserPopupRedirectResolver);
   if (!isOwner(r.user)) { await signOut(auth); throw new Error("wrong account"); }
   keepToken(r); return cachedToken();
@@ -1332,7 +1342,10 @@ async function backup(interactive) {
     saveSettings({ lastBackup: Date.now() }); render();
     if (interactive) toast("Backed up to Google Drive ☁️");
   } catch (err) {
-    if (interactive) toast(err.message === "expired" ? "Drive session expired. Tap Back up again." : err.code === "auth/popup-blocked" ? "Google sign-in is ready now. Tap Back up again." : "Backup failed: " + (err.code || err.message));
+    if (interactive) toast(err.message === "expired" ? "Drive session expired. Tap Back up again." : err.code === "auth/popup-blocked" ? "Google sign-in is ready now. Tap Back up again."
+      : err.code === "auth/popup-closed-by-user" || err.code === "auth/cancelled-popup-request" || err.code === "auth/user-cancelled" ? "Backup cancelled: Google's window was closed before you picked your account."
+      : err.code === "auth/network-request-failed" || err.message === "Failed to fetch" || err.message === "Load failed" ? "Backup failed: no internet connection. Try again when you have signal."
+      : "Backup failed: " + (err.code || err.message));
   } finally { backingUp = false; }
 }
 function maybeAutoBackup() { if (!DEMO.on && backupDue() && cachedToken()) backup(false); }
